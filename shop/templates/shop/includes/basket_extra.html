@@ -1,11 +1,13 @@
 {% comment %}
-The basket's extra rows (shipping, discounts), each a label and amount; an
-applied discount code can be removed on the basket page.
+The basket's extra rows (shipping, offers, discounts), each a label and amount;
+an applied discount code can be removed on the basket page. Then, on the basket
+page, what to add to get an offer (offer_nudges).
 {% endcomment %}
 {% for extra_row in extra_rows %}
-    <div class="basket-line">
+    {# (offers stand out, so customers see they've got the offer) #}
+    <div class="basket-line{% if extra_row.extra.offer %} basket-line--offer{% endif %}">
         <span>
-            {{ extra_row.label }}
+            {% if extra_row.extra.offer %}<i class="fa-solid fa-tag" aria-hidden="true"></i> {% endif %}{{ extra_row.label }}
             {% if extra_row.extra.code and not is_checkout %}
                 <form method="post" action="{% url 'shop:remove_discount_code' %}" class="d-inline" hx-post="{% url 'shop:remove_discount_code' %}" hx-target="#basket-summary" hx-swap="outerHTML">
                     {% csrf_token %}
@@ -14,6 +16,14 @@ applied discount code can be removed on the basket page.
             {% endif %}
         </span>
         {# e.g. -£5.00 for a discount #}
-        <span>{% if extra_row.amount|slice:":1" == "-" %}-£{{ extra_row.amount|slice:"1:" }}{% else %}£{{ extra_row.amount }}{% endif %}</span>
+        <span class="text-nowrap">{% if extra_row.amount|slice:":1" == "-" %}-£{{ extra_row.amount|slice:"1:" }}{% else %}£{{ extra_row.amount }}{% endif %}</span>
     </div>
 {% endfor %}
+{% if not is_checkout %}
+    {% for nudge in offer_nudges %}
+        <p class="basket-offer-nudge">
+            Add {% for item in nudge.missing %}{% if not forloop.first %} and {% endif %}{{ item.count }} x <a href="{{ item.part.product.get_absolute_url }}">{{ item.part.name }}</a>{% endfor %}
+            to get {{ nudge.offer.name }}
+        </p>
+    {% endfor %}
+{% endif %}

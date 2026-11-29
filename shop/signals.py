@@ -23,8 +23,10 @@ from salesman_stripe_connect import signals as stripe_signals
 from . import activity
 from .emails import Email, Items, Link, Paragraph, email_link, phone_link
 from .models import (
+    Offer,
     OrderItem,
     OrderPayment,
+    Product,
     ProductImage,
     ProductVariant,
     ShopSettings,
@@ -294,11 +296,13 @@ def order_items_lines(order, items, notes=None):
             for item, note in zip(items, notes)
         ]
     discount = order.discount_row
-    totals = []
+    offers = order.offer_rows
+    totals = [f"{row['label']} (-£{-Decimal(row['amount']):.2f})" for row in offers]
     if discount:
         totals.append(
             f"Discount code: {order.discount_code} (-£{-Decimal(discount['amount']):.2f})"
         )
+    if discount or offers:
         totals.append(f"Total: £{order.total:.2f} (including discount)")
     else:
         totals.append(f"Total: £{order.total:.2f}")
@@ -621,6 +625,23 @@ def protect_ordered_variants(sender, instance, **kwargs):
             f"Cannot delete '{instance}' because it has been ordered.",
             set(order_items),
         )
+
+
+# (connected after protect_ordered_variants, so offers aren't stopped if a
+# variant can't be deleted; deleting happens in a transaction anyway)
+@receiver(pre_delete, sender=Product)
+def stop_product_offers(sender, instance, **kwargs):
+    """
+    Stop the offers that include a product being deleted, as the offer would
+    otherwise lose that item (and could then be cheaper than intended)
+    """
+    Offer.objects.filter(parts__product=instance).update(active=False)
+
+
+@receiver(pre_delete, sender=ProductVariant)
+def stop_variant_offers(sender, instance, **kwargs):
+    """Stop the offers that include only a variant being deleted"""
+    Offer.objects.filter(parts__variant=instance).update(active=False)
 
 
 

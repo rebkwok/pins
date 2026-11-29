@@ -649,6 +649,7 @@ SALESMAN_PAYMENT_METHODS = [
 SALESMAN_BASKET_MODIFIERS = [
     "shop.modifiers.ShippingCostModifier",
     "shop.modifiers.SaleModifier",
+    "shop.modifiers.OfferModifier",
     "shop.modifiers.DiscountModifier",
 ]
 

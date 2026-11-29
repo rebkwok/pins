@@ -1,0 +1,8 @@
+{% load shoptags %}
+{# An offer's price, with what its items usually cost (at their cheapest) #}
+{% with usual=offer.usual_price %}
+    <div class="shop-card__price">
+        {% if usual %}<s aria-label="Usually {{ usual|gbp }}">{{ usual|gbp }}</s>{% endif %}
+        <strong>{{ offer.price|gbp }}</strong>
+    </div>
+{% endwith %}

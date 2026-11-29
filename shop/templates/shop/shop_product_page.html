@@ -15,6 +15,9 @@
             </div>
             <div class="col-12 col-md-6">
                 {% include "shop/includes/product_price.html" %}
+                {% for offer in offers %}
+                    <p class="shop-product__offer">Special offer: <a href="{% shop_url %}?category=special-offers">{{ offer.name }}</a></p>
+                {% endfor %}
                 {% with delivery_cost=product.delivery_cost %}
                     {% if delivery_cost is not None %}
                         <p class="shop-product__delivery">

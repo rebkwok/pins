@@ -68,6 +68,9 @@ def test_shop_admins_group():
         "change_productvariant",
         "delete_category",
         "change_sale",
+        "add_offer",
+        "change_offer",
+        "delete_offer",
         "add_discountcode",
         "change_order",
         "change_shopsettings",
@@ -101,6 +104,7 @@ def test_shop_admin_menu(client):
     assert items["shop-stock"] == ["categories", "products", "product-variants"]
     assert items["shop-admin"] == [
         "sales",
+        "offers",
         "discount-codes",
         "shipping-rates",
         "shop-faqs",
@@ -145,6 +149,7 @@ def test_superuser_menu(client):
         ("wagtailsnippets_shop_product:list", True),
         ("wagtailsnippets_shop_category:list", True),
         ("wagtailsnippets_shop_discountcode:list", True),
+        ("wagtailsnippets_shop_offer:list", True),
         ("wagtailsnippets_shop_shippingrate:list", True),
         ("wagtailsnippets_shop_shopfaq:list", True),
         ("shop_orders:index", True),

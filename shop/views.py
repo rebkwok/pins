@@ -34,6 +34,7 @@ from .models import (
     SHIPPING_METHODS,
     SHIPPING_NONE,
     DiscountCode,
+    Offer,
     OrderItem,
     Product,
     ProductVariant,
@@ -231,6 +232,7 @@ class ProductDetailView(DetailView):
     def get_context_data(self, **kwargs):
         context_data = super().get_context_data(**kwargs)
         context_data["detail_page"] = True
+        context_data["offers"] = Offer.offers_for(self.object)
         return context_data
 
 
@@ -634,11 +636,7 @@ def update_quantity(request, ref):
             )
         else:
             basket_data = serialize_basket(request, basket)
-            basket_extra_html = render_to_string(
-                "shop/includes/basket_extra.html",
-                {"extra_rows": basket_data["extra_rows"]},
-                request,
-            )
+            basket_extra_html = _basket_extra_html(request, basket, basket_data)
             item_data = get_basket_item_data(basket_data, ref)
             subtotal = item_data.get("subtotal", 0)
             total = item_data.get("total", 0)
@@ -696,11 +694,7 @@ def delete_basket_item(request, ref):
         )
         resp_str += _discount_oob_html(request, basket)
 
-    basket_extra_html = render_to_string(
-        "shop/includes/basket_extra.html",
-        {"extra_rows": basket_data["extra_rows"]},
-        request,
-    )
+    basket_extra_html = _basket_extra_html(request, basket, basket_data)
     resp_str += f"<div id='basket-extra' hx-swap-oob='true'>{basket_extra_html}</div>"
     return HttpResponse(resp_str)
 
@@ -777,6 +771,7 @@ def basket_view(request):
             **get_basket_context(basket_data),
             **get_checkout_options_context(request, existing_basket),
             **get_discount_context(existing_basket),
+            **get_offer_context(existing_basket),
             **get_countdown_context(existing_basket),
             "hide_basket": True,
         },
@@ -830,6 +825,23 @@ def _discount_problem_redirect(request, basket):
     return HttpResponseRedirect(reverse("shop:basket"))
 
 
+def get_offer_context(basket):
+    """
+    Context for the basket's offer nudges (what to add to get an offer, see
+    shop.modifiers.offer_nudges). The basket must have been updated.
+    """
+    return {"offer_nudges": getattr(basket, "offer_nudges", [])}
+
+
+def _basket_extra_html(request, basket, basket_data):
+    """The basket's extra rows (shipping, offers, discounts) and offer nudges"""
+    return render_to_string(
+        "shop/includes/basket_extra.html",
+        {"extra_rows": basket_data["extra_rows"], **get_offer_context(basket)},
+        request,
+    )
+
+
 def _discount_oob_html(request, basket):
     """The basket's discount code section, to replace it (htmx)"""
     return render_to_string(
@@ -861,6 +873,7 @@ def _discount_code_response(request, basket, level, message):
         **get_basket_context(serialize_basket(request, basket)),
         **get_checkout_options_context(request, basket),
         **get_discount_context(basket),
+        **get_offer_context(basket),
         "discount_message": message,
         "discount_message_level": "success" if level == messages.SUCCESS else "error",
     }
@@ -966,11 +979,7 @@ def update_shipping_method(request):
     basket.shipping_method = shipping_method
     basket.save(update_fields=["shipping_method"])
     basket_data = serialize_basket(request, basket)
-    basket_extra_html = render_to_string(
-        "shop/includes/basket_extra.html",
-        {"extra_rows": basket_data["extra_rows"]},
-        request,
-    )
+    basket_extra_html = _basket_extra_html(request, basket, basket_data)
     return HttpResponse(
         f"<span id='total' hx-swap-oob='true'>{basket_data['total']}</span>"
         f"<div id='basket-extra' hx-swap-oob='true'>{basket_extra_html}</div>"

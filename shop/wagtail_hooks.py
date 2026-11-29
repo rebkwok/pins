@@ -41,6 +41,7 @@ from .models import (
     Category,
     NO_NOTIFY_ADDRESSES_WARNING,
     DiscountCode,
+    Offer,
     Order,
     ShopSettings,
     Product,
@@ -222,6 +223,15 @@ class SaleViewSet(ShopViewSet):
         "start_date",
         "end_date",
     )
+    search_fields = ("name",)
+
+
+class OfferViewSet(ShopViewSet):
+    model = Offer
+    shop_menu_label = SHOP_ADMIN_MENU_LABEL
+    icon = "circle-plus"
+    list_display = ("name", "price", "items_display", "status", "start_date", "end_date")
+    list_filter = ("active",)
     search_fields = ("name",)
 
 
@@ -440,6 +450,7 @@ class ShopAdminGroup(SnippetViewSetGroup):
     menu_icon = "cogs"
     items = (
         SaleViewSet,
+        OfferViewSet,
         DiscountCodeViewSet,
         ShippingRateViewSet,
         ShopFAQViewSet,

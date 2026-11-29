@@ -1,7 +1,7 @@
 """
 Shop admin > Shop activity: the shop's entries in Wagtail's audit log (see
 activity.py), like Reports > Site history but just the shop's: its products,
-variants, categories, sales, discount codes, orders and settings, and
+variants, categories, sales, offers, discount codes, orders and settings, and
 dispatchers added or removed. For shop admins (and superusers); shop managers
 see each order's activity on its page.
 """
@@ -24,6 +24,7 @@ from .admin_views import SHOP_ADMIN_MENU_LABEL, DispatchersView
 from .models import (
     Category,
     DiscountCode,
+    Offer,
     Order,
     Product,
     ProductVariant,
@@ -38,6 +39,7 @@ SHOP_MODELS = (
     ProductVariant,
     Category,
     Sale,
+    Offer,
     DiscountCode,
     ShippingRate,
     ShopFAQ,

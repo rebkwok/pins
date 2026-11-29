@@ -30,9 +30,12 @@
             </div>
         </form>
 
-        {% if filter_categories|length > 1 %}
+        {% if filter_categories|length > 1 or offers_category_slug %}
             <nav class="shop-categories" aria-label="Categories">
                 <a href="{% shop_filter_url category='' %}"{% if not category_slug %} aria-current="true"{% endif %}>All</a>
+                {% if offers_category_slug %}
+                    <a href="{% shop_filter_url category=offers_category_slug %}"{% if offers_selected %} aria-current="true"{% endif %}>Special offers</a>
+                {% endif %}
                 {% for category in filter_categories %}
                     <a href="{% shop_filter_url category=category.slug %}"{% if category.slug == category_slug %} aria-current="true"{% endif %}>{{ category.title }}</a>
                 {% endfor %}
@@ -48,8 +51,12 @@
                 {% endif %}
                 <a href="{% shop_filter_url q='' %}">Clear the search</a>
             </p>
-        {% elif category_slug and not products %}
+        {% elif category_slug and not products and not offers %}
             <p class="shop-results">There's nothing in this category at the moment.</p>
+        {% endif %}
+
+        {% if offers %}
+            {% include "shop/includes/shop_offers.html" %}
         {% endif %}
 
         {% for category, category_products in product_groups %}

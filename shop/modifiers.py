@@ -1,4 +1,5 @@
 from decimal import Decimal
+from typing import NamedTuple
 
 from salesman.basket.modifiers import BasketModifier
 
@@ -7,6 +8,9 @@ from .models import (
     DISCOUNT_CODE_TOO_LITTLE_LEFT,
     DISCOUNT_ROW,
     MIN_CARD_PAYMENT,
+    OFFER_ROW_PREFIX,
+    Offer,
+    OfferPart,
     Sale,
     ShippingRate,
 )
@@ -56,6 +60,121 @@ class SaleModifier(BasketModifier):
                 -item.product.get_discount_amount(sale_item) * item.quantity
             )
             self.add_extra_row(item, request, label, discount_amount)
+
+
+class OfferModifier(BasketModifier):
+    """
+    Apply offers (e.g. 2 T-shirts for £20): a row on the basket for each offer
+    used, taking the price of the items it uses (after any sale) down to the
+    offer price, once for each time the offer applies.
+
+    Each item can only be used by one offer. The offers are applied one at a
+    time, choosing the offer that saves the least each time (and only using an
+    offer that saves something), and an offer uses the cheapest items it can
+    (when e.g. a T-shirt's sizes have different prices): the customer pays the
+    most the offers allow.
+
+    Also sets basket.offer_nudges: what to add to the basket to get an offer
+    (see offer_nudges), for the basket page.
+    """
+
+    identifier = OFFER_ROW_PREFIX
+
+    def process_basket(self, basket, request):
+        # After the items' sale discounts
+        basket.offer_nudges = []
+        offers = list(Offer.current_offers())
+        if not offers or not basket.count:
+            return
+        # A unit for each item in the basket: (price after any sale, variant)
+        units = [
+            (item.total / item.quantity, item.product)
+            for item in basket.get_items()
+            for _ in range(item.quantity)
+        ]
+        units.sort(key=lambda unit: unit[0])
+        used = {}  # offer: (times, saving)
+        while True:
+            best = None
+            for offer in offers:
+                times, _ = used.get(offer, (0, 0))
+                if offer.max_per_order is not None and times >= offer.max_per_order:
+                    continue
+                chosen = offer.choose_units(units)
+                if chosen is None:
+                    continue
+                saving = sum(units[index][0] for index in chosen) - offer.price
+                if saving > 0 and (best is None or saving < best[1]):
+                    best = (offer, saving, chosen)
+            if best is None:
+                break
+            offer, saving, chosen = best
+            units = [unit for index, unit in enumerate(units) if index not in chosen]
+            times, total_saving = used.get(offer, (0, 0))
+            used[offer] = (times + 1, total_saving + saving)
+        basket.offer_nudges = offer_nudges(offers, units, used)
+        for offer, (times, saving) in used.items():
+            label = f"Offer: {offer.name}"
+            if times > 1:
+                label += f" (x{times})"
+            self.add_extra_row(
+                basket,
+                request,
+                label=label,
+                amount=-saving,
+                extra={"offer": offer.id, "times": times},
+                identifier=f"{OFFER_ROW_PREFIX}-{offer.id}",
+            )
+
+
+class MissingItem(NamedTuple):
+    count: int
+    part: OfferPart
+
+
+class OfferNudge(NamedTuple):
+    offer: Offer
+    missing: list  # MissingItems
+
+
+def offer_nudges(offers, units, used):
+    """
+    For the offers the basket has some (but not all) of the items for, from the
+    units no offer has used: what's missing. Only offers that customers can buy
+    (shown in the shop), still usable in this order, and whose missing items are
+    in stock.
+    """
+    nudges = []
+    for offer in offers:
+        times, _ = used.get(offer, (0, 0))
+        if offer.max_per_order is not None and times >= offer.max_per_order:
+            continue
+        if not offer.is_available():
+            continue
+        chosen = set()
+        missing = []  # (part, how many are missing)
+        for part in sorted(offer.parts.all(), key=lambda part: part.variant_id is None):
+            matching = [
+                index
+                for index, (_, variant) in enumerate(units)
+                if index not in chosen and part.matches(variant)
+            ][: part.quantity]
+            chosen.update(matching)
+            if len(matching) < part.quantity:
+                missing.append((part, part.quantity - len(matching)))
+        if (
+            not chosen
+            or not missing
+            or any(part.is_out_of_stock() for part, _ in missing)
+        ):
+            continue
+        nudges.append(
+            OfferNudge(
+                offer,
+                [MissingItem(count, part) for part, count in missing],
+            )
+        )
+    return nudges
 
 
 class DiscountModifier(BasketModifier):

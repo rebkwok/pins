@@ -1,0 +1,35 @@
+{% load static wagtailimages_tags shoptags %}
+{# The shop page's special offers: each offer's price and description, and a photo of each item, linking to its page (customers add the items to their basket as usual, and the basket takes the offer price off) #}
+<section class="shop-category shop-offers" id="special-offers">
+    <h2 class="shop-category__title">Special offers</h2>
+    <p class="shop-offers__how">Discount applied at checkout</p>
+    <div class="shop-offers__list">
+        {% for offer in offers %}
+            <article class="shop-offer">
+                <h3 class="shop-offer__name">{{ offer.name }}</h3>
+                {% include "shop/includes/offer_price.html" %}
+                {% if offer.description %}
+                    <div class="shop-offer__description">{{ offer.description|linebreaks }}</div>
+                {% endif %}
+                <ul class="shop-offer__items">
+                    {% for part in offer.parts.all %}
+                        <li>
+                            <a href="{{ part.product.get_absolute_url }}" class="shop-offer__item">
+                                <span class="shop-offer__thumb">
+                                    {% with image=part.image %}
+                                        {% if image %}
+                                            {% image image fill-160x160-c100 loading="lazy" alt="" %}
+                                        {% else %}
+                                            <img src="{% static 'images/logo.png' %}" alt="" loading="lazy" class="shop-offer__no-photo">
+                                        {% endif %}
+                                    {% endwith %}
+                                </span>
+                                <span>{{ part }}</span>
+                            </a>
+                        </li>
+                    {% endfor %}
+                </ul>
+            </article>
+        {% endfor %}
+    </div>
+</section>

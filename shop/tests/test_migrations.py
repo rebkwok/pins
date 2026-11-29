@@ -142,3 +142,18 @@ def test_product_slugs_migration(migrations):
         "2026",
         "product",
     ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_offer_permissions_migration(migrations):
+    offer_permissions = {f"shop.{action}_offer" for action in ["add", "change", "delete", "view"]}
+    apps = migrations([("shop", "0006_shoppage_preview_image")])
+    # (other transactional tests may have flushed the group)
+    group, _ = apps.get_model("auth", "Group").objects.get_or_create(name="Shop admins")
+    assert not permissions(group) & offer_permissions
+
+    apps = migrations([("shop", "0007_offers")])
+    assert offer_permissions <= permissions(apps.get_model("auth", "Group").objects.get(name="Shop admins"))
+
+    apps = migrations([("shop", "0006_shoppage_preview_image")])
+    assert not permissions(apps.get_model("auth", "Group").objects.get(name="Shop admins")) & offer_permissions

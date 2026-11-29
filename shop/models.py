@@ -192,6 +192,15 @@ class Order(OrderAmountsMixin, BaseOrder):
         return None
 
     @property
+    def offer_rows(self):
+        """The order's extra rows for the offers applied to it"""
+        return [
+            row
+            for row in self.extra_rows
+            if row.get("modifier", "").startswith(f"{OFFER_ROW_PREFIX}-")
+        ]
+
+    @property
     def discount_code(self):
         """The discount code applied to the order, or None"""
         row = self.discount_row
@@ -758,6 +767,11 @@ class CategoryProductsPanel(Panel):
             return context
 
 
+# The shop page's "Special offers" category button (?category=special-offers),
+# which shows just the offers; categories can't have this web address
+OFFERS_CATEGORY_SLUG = "special-offers"
+
+
 class Category(models.Model):
     """
     A category of products: products are grouped by category on the shop page,
@@ -817,6 +831,10 @@ class Category(models.Model):
         if others.filter(slug=self.slug).exists():
             raise ValidationError(
                 {field: f"Another category already has the web address '{self.slug}'."}
+            )
+        if self.slug == OFFERS_CATEGORY_SLUG:
+            raise ValidationError(
+                {field: f"'{self.slug}' is the shop's web address for its special offers: choose another."}
             )
 
     def save(self, *args, **kwargs):
@@ -2308,9 +2326,11 @@ class ShopPage(Page):
                 | Q(description__icontains=query)
                 | Q(category__title__icontains=query)
             )
+        offers_selected = category_slug == OFFERS_CATEGORY_SLUG
         if category_slug:
             products = products.filter(category__slug=category_slug)
         products = list(products)
+        shown_offers = Offer.shown_offers()
         category = Category.objects.filter(slug=category_slug).first() if category_slug else None
 
         context.update(
@@ -2325,6 +2345,11 @@ class ShopPage(Page):
                 category for category in self.categories() if category.live_products.exists()
             ],
             products=products,
+            # (on the whole shop, or as the "Special offers" category; not in
+            # searches or other categories)
+            offers=shown_offers if (offers_selected or not category_slug) and not query else [],
+            offers_selected=offers_selected,
+            offers_category_slug=OFFERS_CATEGORY_SLUG if shown_offers else None,
             product_groups=[
                 (category, list(category_products))
                 for category, category_products in groupby(
@@ -2534,6 +2559,269 @@ class Sale(ClusterableModel):
         super().save(*args, **kwargs)
 
 
+# OFFERS
+
+# Stripe's minimum card payment in GBP; a discount can't leave less than this to
+# pay (but can cover the whole basket, which then doesn't need a card payment)
+MIN_CARD_PAYMENT = Decimal("0.30")
+
+# The basket's (and order's) extra row for each offer applied
+OFFER_ROW_PREFIX = "offer"
+
+OFFER_TOO_FEW_ITEMS_MESSAGE = (
+    "An offer needs at least 2 items: add another product, or increase a quantity."
+)
+
+
+class OfferAdminForm(WagtailAdminModelForm):
+    def clean(self):
+        cleaned_data = super().clean()
+        start, end = cleaned_data.get("start_date"), cleaned_data.get("end_date")
+        if start and end and end <= start:
+            self.add_error("end_date", "The end date must be after the start date.")
+        parts_formset = self.formsets.get("parts")
+        if parts_formset is not None:
+            parts_formset.errors  # clean the parts' forms
+            quantities = [
+                (getattr(form, "cleaned_data", None) or {}).get("quantity") or 0
+                for form in parts_formset.forms
+                if not parts_formset._should_delete_form(form)
+                and (form.instance.pk is not None or form.has_changed())
+            ]
+            if sum(quantities) < 2:
+                self.add_error(None, OFFER_TOO_FEW_ITEMS_MESSAGE)
+        return cleaned_data
+
+
+class OfferPart(Orderable):
+    """
+    The items an offer needs: a quantity of a product, of any of its variants or
+    only one of them
+    """
+
+    offer = ParentalKey("Offer", related_name="parts")
+    product = models.ForeignKey("Product", on_delete=models.CASCADE)
+    variant = models.ForeignKey(
+        "ProductVariant",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        verbose_name="Only this variant",
+        help_text="Optional: leave blank for any of the product's variants.",
+    )
+    quantity = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
+
+    panels = [FieldPanel("product"), FieldPanel("variant"), FieldPanel("quantity")]
+
+    def __str__(self):
+        return f"{self.quantity} x {self.name}"
+
+    @property
+    def name(self):
+        return str(self.variant or self.product)
+
+    def clean(self):
+        if self.variant_id and self.product_id and self.variant.product_id != self.product_id:
+            raise ValidationError({"variant": "Choose one of the product's variants."})
+
+    @property
+    def image(self):
+        """The item's photo: its variant's, or its product's first (or None)"""
+        if self.variant_id is not None and self.variant.image is not None:
+            return self.variant.image
+        images = self.product.images
+        return images[0].image if images else None
+
+    def is_live(self):
+        if self.variant_id is not None:
+            return self.product.live and self.variant.live
+        return self.product.live and self.product.price_summary is not None
+
+    def lowest_price(self):
+        """The item's lowest price now (with any sale)"""
+        if self.variant_id is not None:
+            return self.variant.current_price
+        return self.product.price_summary.price
+
+    def is_out_of_stock(self):
+        if self.variant_id is not None:
+            available = self.variant.available
+            return available is not None and available <= 0
+        return self.product.out_of_stock()
+
+    def matches(self, variant):
+        return variant.product_id == self.product_id and (
+            self.variant_id is None or variant.id == self.variant_id
+        )
+
+
+class Offer(ClusterableModel):
+    """
+    A price for a set of items bought together, e.g. a calendar and a pack of
+    Christmas cards for £16, or 2 T-shirts for £20. The items are added to the
+    basket as usual (so their stock is tracked as usual), and the basket gets a
+    discount for each time the offer applies (see shop.modifiers.OfferModifier).
+    """
+
+    name = models.CharField(
+        max_length=255,
+        help_text=(
+            "Shown to customers in their basket, e.g. \"Calendar + pack of 8 "
+            "Christmas cards for £16\"."
+        ),
+    )
+    price = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        validators=[MinValueValidator(MIN_CARD_PAYMENT)],
+        help_text=(
+            "The price for all the offer's items together. The offer is only used "
+            "when it's cheaper than the items' prices (including any sale)."
+        ),
+    )
+    active = models.BooleanField(
+        default=True,
+        help_text=(
+            "Untick to stop the offer. Offers are stopped automatically if one of "
+            "their products or variants is deleted."
+        ),
+    )
+    start_date = models.DateTimeField(
+        null=True, blank=True, help_text="Optional: leave blank to start now."
+    )
+    end_date = models.DateTimeField(
+        null=True, blank=True, help_text="Optional: leave blank for no end date."
+    )
+    description = models.TextField(
+        blank=True,
+        help_text="Optional: shown with the offer on the shop page.",
+    )
+    max_per_order = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        verbose_name="Maximum times per order",
+        help_text=(
+            "Optional: leave blank to use the offer as many times as the basket "
+            "allows (e.g. 4 T-shirts get \"2 T-shirts for £20\" twice)."
+        ),
+    )
+
+    base_form_class = OfferAdminForm
+
+    panels = [
+        HelpPanel(
+            """
+            An offer's items are bought separately, as usual; when a basket has all
+            of them, it gets the offer price for them. If an item could be in more
+            than one offer, the offer saving the least is used first; and if the
+            basket has more of an offer's items than it needs (e.g. T-shirts in
+            sizes with different prices), the offer uses the cheapest.
+            """
+        ),
+        FieldPanel("name"),
+        FieldPanel("price"),
+        FieldPanel("description"),
+        FieldPanel("active"),
+        FieldPanel("start_date"),
+        FieldPanel("end_date"),
+        FieldPanel("max_per_order"),
+        InlinePanel("parts", heading="Items", label="Item", min_num=1),
+    ]
+
+    class Meta:
+        ordering = ("name",)
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(start_date__isnull=True)
+                | Q(end_date__isnull=True)
+                | Q(end_date__gt=models.F("start_date")),
+                name="offer_start_before_end",
+            )
+        ]
+
+    def __str__(self):
+        return self.name
+
+    @classmethod
+    def current_offers(cls):
+        now = timezone.now()
+        return (
+            cls.objects.filter(active=True)
+            .filter(Q(start_date__isnull=True) | Q(start_date__lte=now))
+            .filter(Q(end_date__isnull=True) | Q(end_date__gt=now))
+            .prefetch_related("parts__product", "parts__variant")
+        )
+
+    @classmethod
+    def shown_offers(cls):
+        """The current offers that customers can buy (see is_available)"""
+        return [offer for offer in cls.current_offers() if offer.is_available()]
+
+    @classmethod
+    def offers_for(cls, product):
+        """The offers shown to customers that include the product"""
+        return [
+            offer
+            for offer in cls.shown_offers()
+            if any(part.product_id == product.id for part in offer.parts.all())
+        ]
+
+    def is_available(self):
+        """
+        All the offer's items are in the shop (live), so customers can see and
+        add them (they may be out of stock)
+        """
+        return all(part.is_live() for part in self.parts.all())
+
+    def usual_price(self):
+        """
+        What the offer's items usually cost (with any sale), at their cheapest
+        (the cheapest items are used for the offer); None if it's not less than
+        the offer price
+        """
+        total = sum(part.lowest_price() * part.quantity for part in self.parts.all())
+        return total if total > self.price else None
+
+    def status(self):
+        now = timezone.now()
+        if not self.active:
+            return "Stopped"
+        if self.start_date and self.start_date > now:
+            return "Not started"
+        if self.end_date and self.end_date <= now:
+            return "Ended"
+        return "On"
+
+    status.short_description = "Status"
+
+    def items_display(self):
+        return ", ".join(str(part) for part in self.parts.all())
+
+    items_display.short_description = "Items"
+
+    def choose_units(self, units):
+        """
+        The units (from a list of (price, variant), cheapest first) the offer
+        would use, as indexes into the list (the cheapest units that
+        match), or None if the units don't include everything the offer needs.
+        Parts limited to a variant choose first, so a part for any variant
+        doesn't take the units they need.
+        """
+        chosen = set()
+        parts = sorted(self.parts.all(), key=lambda part: part.variant_id is None)
+        for part in parts:
+            matching = [
+                index
+                for index, (_, variant) in enumerate(units)
+                if index not in chosen and part.matches(variant)
+            ][: part.quantity]
+            if len(matching) < part.quantity:
+                return None
+            chosen.update(matching)
+        return chosen
+
+
 # SHIPPING
 
 # Some of an order's items have been shipped (or collected).
@@ -2545,10 +2833,6 @@ items_shipped = Signal()
 
 # The basket's (and order's) extra row for a discount code
 DISCOUNT_ROW = "discount-code"
-
-# Stripe's minimum card payment in GBP; a discount can't leave less than this to
-# pay (but can cover the whole basket, which then doesn't need a card payment)
-MIN_CARD_PAYMENT = Decimal("0.30")
 
 # Letters and numbers that can't be confused with each other (no 0/O or 1/I/L)
 DISCOUNT_CODE_CHARACTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
