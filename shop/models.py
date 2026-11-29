@@ -49,6 +49,7 @@ from wagtail.contrib.settings.models import (
 from wagtail.fields import RichTextField
 from wagtail.images.models import Image
 from wagtail.models import Collection, Page, Orderable
+from wagtail.snippets.widgets import AdminSnippetChooser
 
 from common.users import real_users_q
 
@@ -2611,7 +2612,20 @@ class OfferPart(Orderable):
     )
     quantity = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
 
-    panels = [FieldPanel("product"), FieldPanel("variant"), FieldPanel("quantity")]
+    panels = [
+        FieldPanel("product"),
+        # The variant chooser only offers the item's product's variants, once
+        # its product is chosen (its field's id is this field's with "product"
+        # in place of "variant", e.g. id_parts-0-product)
+        FieldPanel(
+            "variant",
+            widget=AdminSnippetChooser(
+                ProductVariant,
+                linked_fields={"product": {"match": r"^id_parts-\d+-", "append": "product"}},
+            ),
+        ),
+        FieldPanel("quantity"),
+    ]
 
     def __str__(self):
         return f"{self.quantity} x {self.name}"

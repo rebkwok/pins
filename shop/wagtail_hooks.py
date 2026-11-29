@@ -183,6 +183,12 @@ class ProductViewSet(ShopViewSet):
         )
 
 
+class ProductVariantChooserViewSet(SnippetChooserViewSet):
+    # Can be limited to a product's variants (?product=<id>), e.g. an offer
+    # item's variant, by its product (see OfferPart.panels)
+    url_filter_parameters = ["product"]
+
+
 class ProductVariantViewSet(ShopViewSet):
     model = ProductVariant
     # Variants are ordered within their product (on the product's page), so the
@@ -204,6 +210,7 @@ class ProductVariantViewSet(ShopViewSet):
     list_filter = ("product",)
     search_fields = ("product__name", "variant_name", "colour", "size")
     edit_view_class = ProductVariantEditView
+    chooser_viewset_class = ProductVariantChooserViewSet
 
     def get_queryset(self, request):
         # Each product's variants are listed together, in the product's order

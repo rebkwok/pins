@@ -388,6 +388,25 @@ def test_admin_list(admin_client, calendar_offer):
     assert "1 x Calendar, 1 x Christmas cards - Pack of 8" in content
 
 
+def test_admin_variant_chooser_linked_to_product(admin_client, tshirt_offer):
+    content = html.unescape(
+        admin_client.get(reverse("wagtailsnippets_shop_offer:edit", args=(tshirt_offer.pk,))).content.decode()
+    )
+    # the item's variant chooser passes its product to the chooser
+    assert '"linkedFields": {"product": {"match": "^id_parts-' in content
+    assert '"append": "product"}}' in content
+
+
+def test_variant_chooser_filtered_by_product(admin_client, tshirts, calendar):
+    url = reverse("wagtailsnippetchoosers_shop_productvariant:choose")
+    content = admin_client.get(url, {"product": tshirts[0].product_id}).content.decode()
+    assert "T-shirt - Medium" in content
+    assert "T-shirt - XXL" in content
+    assert "Calendar" not in content
+    # (all variants, without a product)
+    assert "Calendar" in admin_client.get(url).content.decode()
+
+
 def test_admin_create(admin_client, tshirts):
     resp = admin_client.post(
         reverse("wagtailsnippets_shop_offer:add"),
