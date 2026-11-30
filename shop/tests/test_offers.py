@@ -478,7 +478,7 @@ def test_shop_page_offers(shop_url, calendar_offer, tshirt_offer, calendar):
     assert resp.context["offers"] == [tshirt_offer, calendar_offer]
     content = resp.content.decode()
     assert "Special offers" in content
-    assert "Discount applied at checkout" in content
+    assert "discount applied at checkout" in content
     assert "<p>Mix and match</p>" in content
     # each item, linking to its product's page (with a photo, or the logo)
     assert f'<a href="{calendar.product.get_absolute_url()}" class="shop-offer__item">' in content
