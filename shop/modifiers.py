@@ -141,8 +141,8 @@ def offer_nudges(offers, units, used):
     """
     For the offers the basket has some (but not all) of the items for, from the
     units no offer has used: what's missing. Only offers that customers can buy
-    (shown in the shop), still usable in this order, and whose missing items are
-    in stock.
+    (shown in the shop), still usable in this order, and with enough stock of
+    the missing items.
     """
     nudges = []
     for offer in offers:
@@ -165,7 +165,7 @@ def offer_nudges(offers, units, used):
         if (
             not chosen
             or not missing
-            or any(part.is_out_of_stock() for part, _ in missing)
+            or any(not part.has_stock_for(count) for part, count in missing)
         ):
             continue
         nudges.append(

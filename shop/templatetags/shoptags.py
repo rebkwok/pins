@@ -4,7 +4,7 @@ from decimal import Decimal
 from django import template
 from wagtail.models import Page
 
-from shop.models import Basket, ShopPage
+from shop.models import Basket, ShopPage, basket_variants
 
 
 register = template.Library()
@@ -76,6 +76,23 @@ def in_basket(context, variant):
                     quantities[item.product.id] = quantities.get(item.product.id, 0) + item.quantity
         request._shop_in_basket = quantities
     return quantities.get(variant.id, 0)
+
+
+def _basket_variants(context):
+    request = context.get("request")
+    return basket_variants(request) if request is not None else {}
+
+
+@register.simple_tag(takes_context=True)
+def offer_unavailable(context, offer):
+    """Whether an offer's item is sold out, for this visitor (see Offer.has_sold_out_item)"""
+    return offer.has_sold_out_item(_basket_variants(context))
+
+
+@register.simple_tag(takes_context=True)
+def offer_part_sold_out(context, part):
+    """Whether an offer's item is sold out, for this visitor (see OfferPart.is_sold_out_for)"""
+    return part.is_sold_out_for(_basket_variants(context))
 
 
 @register.simple_tag(takes_context=True)

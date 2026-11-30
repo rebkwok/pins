@@ -39,6 +39,7 @@ from .models import (
     Product,
     ProductVariant,
     ShopFAQ,
+    basket_variants,
 )
 from .payment import PAYMENT_METHOD_DESCRIPTIONS, PayByStripe
 
@@ -232,7 +233,7 @@ class ProductDetailView(DetailView):
     def get_context_data(self, **kwargs):
         context_data = super().get_context_data(**kwargs)
         context_data["detail_page"] = True
-        context_data["offers"] = Offer.offers_for(self.object)
+        context_data["offers"] = Offer.offers_for(self.object, basket_variants(self.request))
         return context_data
 
 

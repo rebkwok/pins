@@ -1349,6 +1349,11 @@ a.btn.shop-basket-link:hover {
   margin: 0 0 4px;
 }
 
+.shop-offer__unavailable {
+  font-weight: normal;
+  color: darkred;
+}
+
 .shop-offer .shop-card__price {
   font-size: 1.2rem;
 }
@@ -1381,6 +1386,7 @@ a.btn.shop-basket-link:hover {
 }
 
 .shop-offer__thumb {
+  position: relative;
   display: block;
   width: 110px;
   aspect-ratio: 1;
@@ -1398,6 +1404,24 @@ a.btn.shop-basket-link:hover {
 .shop-offer__thumb img.shop-offer__no-photo {
   object-fit: contain;
   opacity: 0.3;
+}
+
+/* An offer item that's sold out: faded, with a label across the photo */
+.shop-offer__item--sold-out .shop-offer__thumb img {
+  opacity: 0.4;
+}
+
+.shop-offer__sold-out {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  padding: 2px 4px;
+  background: darkred;
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
 }
 
 .shop-product__offer {

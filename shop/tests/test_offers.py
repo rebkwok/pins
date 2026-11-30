@@ -480,6 +480,7 @@ def test_shop_page_offers(shop_url, calendar_offer, tshirt_offer, calendar):
     assert "Special offers" in content
     assert "discount applied at checkout" in content
     assert "<p>Mix and match</p>" in content
+    assert "(unavailable)" not in content
     # each item, linking to its product's page (with a photo, or the logo)
     assert f'<a href="{calendar.product.get_absolute_url()}" class="shop-offer__item">' in content
     assert "<span>1 x Christmas cards - Pack of 8</span>" in content
@@ -487,6 +488,53 @@ def test_shop_page_offers(shop_url, calendar_offer, tshirt_offer, calendar):
     # what the items usually cost (at their cheapest): £15 + £5.25
     assert '<s aria-label="Usually £20.25">£20.25</s>' in content
     assert "<strong>£16.00</strong>" in content
+
+
+
+def test_shop_page_offer_item_sold_out(shop_url, calendar_offer, calendar, cards):
+    # the offer is still shown, with its sold out item marked
+    ProductVariant.objects.filter(pk=cards[1].pk).update(stock=0)
+    resp = Client().get(shop_url)
+    assert resp.context["offers"] == [calendar_offer]
+    content = resp.content.decode()
+    assert (
+        '<h3 class="shop-offer__name">Calendar + 8 Christmas cards for £16 '
+        '<span class="shop-offer__unavailable">(unavailable)</span></h3>'
+    ) in content
+    assert f'<a href="{calendar.product.get_absolute_url()}" class="shop-offer__item">' in content
+    assert (
+        f'<a href="{cards[1].product.get_absolute_url()}" '
+        'class="shop-offer__item shop-offer__item--sold-out">'
+    ) in content
+    assert content.count('<span class="shop-offer__sold-out" aria-hidden="true">Sold out</span>') == 1
+    assert (
+        '<span>1 x Christmas cards - Pack of 8<span class="visually-hidden"> (sold out)</span></span>'
+    ) in content
+
+
+
+def client_with_basket(basket):
+    client = Client()
+    session = client.session
+    session["BASKET_ID"] = basket.id
+    session.save()
+    return client
+
+
+def test_shop_page_offer_last_item_in_basket(shop_url, calendar_offer, tshirt_offer, cards, tshirts):
+    # the visitor has the last pack of cards (and the last T-shirt, for the
+    # offer for any T-shirt): they can still get the offers
+    ProductVariant.objects.filter(pk=cards[1].pk).update(stock=1)
+    ProductVariant.objects.filter(pk=tshirts[0].pk).update(stock=1)
+    ProductVariant.objects.filter(pk=tshirts[1].pk).update(stock=0)
+    client = client_with_basket(basket_with(cards[1], tshirts[0]))
+    content = client.get(shop_url).content.decode()
+    assert "(unavailable)" not in content
+    assert "Sold out" not in content
+    # (but not for other visitors)
+    content = Client().get(shop_url).content.decode()
+    assert content.count("(unavailable)") == 2
+    assert content.count("Sold out</span>") == 2
 
 
 @pytest.mark.parametrize("query", ["?q=calendar", "?category=x"])
@@ -594,6 +642,19 @@ def test_product_page_offer_note(client, shop_url, calendar_offer, tshirt_offer,
     assert 'Special offer: <a href="/shop/?category=special-offers">' in resp.content.decode()
 
 
+def test_product_page_offer_note_last_item_in_basket(shop_url, calendar_offer, calendar, cards):
+    ProductVariant.objects.filter(pk=cards[1].pk).update(stock=1)
+    client = client_with_basket(basket_with(cards[1]))
+    assert client.get(calendar.product.get_absolute_url()).context["offers"] == [calendar_offer]
+
+
+def test_product_page_no_offer_note_sold_out_item(client, shop_url, calendar_offer, calendar, cards):
+    ProductVariant.objects.filter(pk=cards[1].pk).update(stock=0)
+    resp = client.get(calendar.product.get_absolute_url())
+    assert resp.context["offers"] == []
+    assert "Special offer:" not in resp.content.decode()
+
+
 # The basket's nudges
 
 
@@ -649,6 +710,52 @@ def test_no_nudge_missing_product_out_of_stock(tshirt_offer, calendar_offer, cal
     offer = make_offer("Calendar + T-shirt", 25, [(calendar.product, 1), (tshirts[0].product, 1)])
     ProductVariant.objects.filter(product=tshirts[0].product).update(stock=0)
     assert offer not in [nudge.offer for nudge in basket_with(calendar).offer_nudges]
+
+
+
+@pytest.mark.parametrize("stock,nudged", [(1, False), (2, True)])
+def test_no_nudge_not_enough_variant_stock(calendar, cards, stock, nudged):
+    # the offer needs 2 packs of cards, so 1 left isn't enough
+    offer = make_offer("Calendar + 2 packs", 20, [(calendar.product, 1), (cards[1].product, cards[1], 2)])
+    ProductVariant.objects.filter(pk=cards[1].pk).update(stock=stock)
+    assert (offer in [nudge.offer for nudge in basket_with(calendar).offer_nudges]) == nudged
+
+
+@pytest.mark.parametrize("xxl_stock,nudged", [(0, False), (1, True)])
+def test_no_nudge_not_enough_product_stock(calendar, tshirts, xxl_stock, nudged):
+    # the offer needs 2 T-shirts, of any size: 1 medium and 1 XXL is enough
+    offer = make_offer("Calendar + 2 T-shirts", 30, [(calendar.product, 1), (tshirts[0].product, 2)])
+    ProductVariant.objects.filter(pk=tshirts[0].pk).update(stock=1)
+    ProductVariant.objects.filter(pk=tshirts[1].pk).update(stock=xxl_stock)
+    assert (offer in [nudge.offer for nudge in basket_with(calendar).offer_nudges]) == nudged
+
+
+@pytest.mark.parametrize(
+    "shared_stock,count,expected",
+    [
+        # singles from the shared stock (packs of 8 take 8 each)
+        (3, 3, True),
+        (3, 4, False),
+        (0, 1, False),
+    ],
+)
+def test_offer_part_has_stock_for_shared_stock(cards, shared_stock, count, expected):
+    product = cards[0].product
+    product.shares_stock = True
+    product.stock = shared_stock
+    product.save()
+    ProductVariant.objects.filter(pk=cards[1].pk).update(pack_size=8)
+    part = OfferPart(product=product, quantity=count)
+    assert part.has_stock_for(count) == expected
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_offer_part_has_stock_for_unlimited(tshirts, live):
+    product = tshirts[0].product
+    product.unlimited_stock = True
+    product.save()
+    ProductVariant.objects.filter(product=product).update(stock=0, live=live)
+    assert OfferPart(product=product, quantity=5).has_stock_for(5) == live
 
 
 @pytest.fixture

@@ -6,15 +6,17 @@
     <div class="shop-offers__list">
         {% for offer in offers %}
             <article class="shop-offer">
-                <h3 class="shop-offer__name">{{ offer.name }}</h3>
+                {% offer_unavailable offer as unavailable %}
+                <h3 class="shop-offer__name">{{ offer.name }}{% if unavailable %} <span class="shop-offer__unavailable">(unavailable)</span>{% endif %}</h3>
                 {% include "shop/includes/offer_price.html" %}
                 {% if offer.description %}
                     <div class="shop-offer__description">{{ offer.description|linebreaks }}</div>
                 {% endif %}
                 <ul class="shop-offer__items">
                     {% for part in offer.parts.all %}
+                        {% offer_part_sold_out part as sold_out %}
                         <li>
-                            <a href="{{ part.product.get_absolute_url }}" class="shop-offer__item">
+                            <a href="{{ part.product.get_absolute_url }}" class="shop-offer__item{% if sold_out %} shop-offer__item--sold-out{% endif %}">
                                 <span class="shop-offer__thumb">
                                     {% with image=part.image %}
                                         {% if image %}
@@ -23,8 +25,9 @@
                                             <img src="{% static 'images/logo.png' %}" alt="" loading="lazy" class="shop-offer__no-photo">
                                         {% endif %}
                                     {% endwith %}
+                                    {% if sold_out %}<span class="shop-offer__sold-out" aria-hidden="true">Sold out</span>{% endif %}
                                 </span>
-                                <span>{{ part }}</span>
+                                <span>{{ part }}{% if sold_out %}<span class="visually-hidden"> (sold out)</span>{% endif %}</span>
                             </a>
                         </li>
                     {% endfor %}

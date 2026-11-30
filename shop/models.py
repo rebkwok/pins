@@ -2663,11 +2663,45 @@ class OfferPart(Orderable):
             return self.variant.current_price
         return self.product.price_summary.price
 
+    def in_basket(self, basket_variants):
+        """
+        Whether the visitor's basket has any of the item (basket_variants: see
+        basket_variants())
+        """
+        return any(
+            product_id == self.product_id and (self.variant_id is None or variant_id == self.variant_id)
+            for variant_id, product_id in basket_variants.items()
+        )
+
+    def is_sold_out_for(self, basket_variants):
+        """
+        Sold out, for the shop's offers: none left, and none in the visitor's
+        basket (if they have the last one, they can still get the offer)
+        """
+        return self.is_out_of_stock() and not self.in_basket(basket_variants)
+
     def is_out_of_stock(self):
         if self.variant_id is not None:
             available = self.variant.available
             return available is not None and available <= 0
         return self.product.out_of_stock()
+
+    def has_stock_for(self, count):
+        """
+        Whether count more of the item can be added to a basket (of the variant,
+        or of any of the product's live variants)
+        """
+        if self.variant_id is not None:
+            available = self.variant.available
+            return available is None or available >= count
+        if self.product.unlimited_stock:
+            return not self.product.out_of_stock()
+        available = [variant.available for variant in self.product.live_variants]
+        if self.product.shares_stock:
+            # (the variants' packs come from the same stock: the smallest pack
+            # gives the most)
+            return max(available, default=0) >= count
+        return sum(max(units, 0) for units in available) >= count
 
     def matches(self, variant):
         return variant.product_id == self.product_id and (
@@ -2779,12 +2813,17 @@ class Offer(ClusterableModel):
         return [offer for offer in cls.current_offers() if offer.is_available()]
 
     @classmethod
-    def offers_for(cls, product):
-        """The offers shown to customers that include the product"""
+    def offers_for(cls, product, basket_variants):
+        """
+        The offers shown to customers that include the product, for its page
+        (not those with an item sold out for this visitor; basket_variants: see
+        basket_variants())
+        """
         return [
             offer
             for offer in cls.shown_offers()
             if any(part.product_id == product.id for part in offer.parts.all())
+            and not offer.has_sold_out_item(basket_variants)
         ]
 
     def is_available(self):
@@ -2793,6 +2832,13 @@ class Offer(ClusterableModel):
         add them (they may be out of stock)
         """
         return all(part.is_live() for part in self.parts.all())
+
+    def has_sold_out_item(self, basket_variants):
+        """
+        Any of the offer's items is sold out for this visitor (shown as
+        "(unavailable)"; basket_variants: see basket_variants())
+        """
+        return any(part.is_sold_out_for(basket_variants) for part in self.parts.all())
 
     def usual_price(self):
         """
@@ -2866,6 +2912,24 @@ DISCOUNT_CODE_IN_USE = "Discount code is no longer valid."
 # (It would leave less than a card payment's minimum to pay; rare, and a
 # customer who's used a code to pay nothing wouldn't expect it, so not explained)
 DISCOUNT_CODE_TOO_LITTLE_LEFT = "Discount cannot be applied to this basket."
+
+
+def basket_variants(request):
+    """
+    The variants in the visitor's basket, as {variant id: product id} (empty if
+    they have no basket); looked up once per request
+    """
+    variants = getattr(request, "_shop_basket_variants", None)
+    if variants is None:
+        basket = Basket.get_existing(request)
+        items = basket.get_items() if basket is not None else []
+        variants = {
+            item.product.id: item.product.product_id
+            for item in items
+            if item.product is not None
+        }
+        request._shop_basket_variants = variants
+    return variants
 
 
 class DiscountCode(models.Model):
