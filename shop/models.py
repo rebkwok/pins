@@ -458,6 +458,11 @@ class OrderItem(BaseOrderItem):
         related_name="+",
     )
 
+    class Meta(BaseOrderItem.Meta):
+        # In the order they were added to the basket (without this, Postgres can
+        # return an order's items in any order)
+        ordering = ["id"]
+
     def populate_from_basket_item(self, item, request):
         super().populate_from_basket_item(item, request)
         product = item.product.product
@@ -1744,7 +1749,8 @@ class Product(ClusterableModel):
         items = order_items_for_variants(list(self.variants.values_list("id", flat=True))).filter(
             shipping_status=OrderItem.TO_SEND
         )
-        order_count = items.values("order_id").distinct().count()
+        # (no ordering: ordering by id would make every item distinct)
+        order_count = items.values("order_id").order_by().distinct().count()
         count = items.update(
             dispatcher=self.dispatcher,
             dispatcher_name=dispatcher_name(self.dispatcher) if self.dispatcher else "",
