@@ -2718,16 +2718,29 @@ class Draw(Product):
             for start in range(0, len(variants), DRAW_RANGE_SIZE)
         ] or [[]]
         range_index = min(max(range_index, 0), len(chunks) - 1)
-        numbers = []
-        for variant in chunks[range_index]:
-            if variant.id in basket_variant_ids:
-                status = "yours"
-            elif variant.stock <= 0:
-                status = "taken"
-            else:
-                status = "available"
-            if status != "taken" or show_taken:
-                numbers.append(DrawNumber(variant.id, variant.draw_number, status))
+
+        def shown(chunk):
+            numbers = []
+            for variant in chunk:
+                if variant.id in basket_variant_ids:
+                    status = "yours"
+                elif variant.stock <= 0:
+                    status = "taken"
+                else:
+                    status = "available"
+                if status != "taken" or show_taken:
+                    numbers.append(DrawNumber(variant.id, variant.draw_number, status))
+            return numbers
+
+        numbers = shown(chunks[range_index])
+        if not numbers:
+            # (taken numbers hidden, and they're all taken in this range: the
+            # nearest range with numbers to show, if any)
+            nearest = sorted(range(len(chunks)), key=lambda index: (abs(index - range_index), index))
+            for index in nearest:
+                if shown(chunks[index]):
+                    range_index, numbers = index, shown(chunks[index])
+                    break
         return DrawGrid(
             numbers=numbers,
             ranges=[

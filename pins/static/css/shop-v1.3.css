@@ -1689,11 +1689,6 @@ a.btn.shop-basket-link:hover {
   outline-offset: 2px;
 }
 
-.draw__none-shown {
-  margin-top: 12px;
-  color: #5e4e49;
-}
-
 .draw__summary {
   display: flex;
   flex-wrap: wrap;

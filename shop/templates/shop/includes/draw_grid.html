@@ -43,17 +43,15 @@ grid doesn't move). The buttons keep their ids, so htmx keeps their focus.
         {% endif %}
 
         <div id="draw-numbers-{{ draw.id }}" class="draw__numbers"{% if oob %} hx-swap-oob="true"{% endif %}>
-            {% if not numbers_left %}
-                <p class="draw__sold-out">All the numbers have been taken – thank you! Numbers can come back if a basket times out, so check again later.</p>
+            {# (not for someone who has some: e.g. they've just taken the last one) #}
+            {% if not numbers_left and not grid.yours %}
+                <p class="draw__sold-out">All numbers taken; check again later in case some become available</p>
             {% endif %}
             <div class="draw__grid" role="group" aria-label="Numbers">
                 {% for n in grid.numbers %}
                     <button type="submit" name="number" value="{{ n.variant_id }}" id="draw-number-{{ n.variant_id }}" class="draw__number draw__number--{{ n.status }}"{% if n.status == "taken" %} disabled{% endif %} aria-pressed="{% if n.status == 'yours' %}true{% else %}false{% endif %}" aria-label="Number {{ n.number }}{% if n.status == 'yours' %}, in your basket{% elif n.status == 'taken' %}, taken{% endif %}">{{ n.number }}</button>
                 {% endfor %}
             </div>
-            {% if not grid.numbers %}
-                <p class="draw__none-shown">All these numbers are taken. Try another range.</p>
-            {% endif %}
         </div>
 
         <div id="draw-summary-{{ draw.id }}" class="draw__summary"{% if oob %} hx-swap-oob="true"{% endif %}>

@@ -146,8 +146,19 @@ def test_draw_page_closed_by_hand(client, draw):
 def test_draw_page_all_taken(client, draw):
     take(draw, *range(1, 101))
     content = text(page(client, draw))
-    assert "All the numbers have been taken" in content
+    assert "All numbers taken; check again later in case some become available" in content
     assert "<dd>0 of 100</dd>" in content
+
+
+def test_taking_the_last_number(client, draw):
+    # (not "all taken" for whoever has just taken the last one)
+    take(draw, *range(1, 100))
+    content = text(tap(client, draw, 100))
+    assert "Number 100 added to your basket." in content
+    assert "<dd>0 of 100</dd>" in content
+    assert "All numbers taken" not in content
+    # (but for everyone else)
+    assert "All numbers taken" in text(page(Client(), draw))
 
 
 def test_prize_so_far(draw):
@@ -309,12 +320,39 @@ def test_hide_taken(client, draw):
     # (yours are shown)
     assert f'id="draw-number-{number(draw, 5).id}"' in content
     assert f'id="draw-show-taken-{draw.id}" hx-post' in content
-    assert "All these numbers are taken" not in content
+    assert "All numbers taken" not in content
 
 
-def test_hide_taken_none_shown(client, draw):
+def test_hide_taken_none_left(client, draw):
     take(draw, *range(1, 101))
-    assert "All these numbers are taken. Try another range." in text(hide_taken(client, draw))
+    resp = hide_taken(client, draw)
+    assert resp.status_code == 200
+    content = text(resp)
+    assert "All numbers taken; check again later in case some become available" in content
+    assert "draw-number-" not in content
+
+
+@pytest.mark.parametrize(
+    "shown_range,left,expected_range",
+    [
+        # the range shown, if it has numbers left
+        (1, [150], 1),
+        # else the nearest with numbers left (the earlier, if two are as near)
+        (1, [50, 250], 0),
+        (1, [250], 2),
+        (0, [250], 2),
+    ],
+)
+def test_hide_taken_moves_to_nearest_range(client, draw, shown_range, left, expected_range):
+    draw.add_numbers(101, 300)
+    take(draw, *[n for n in range(1, 301) if n not in left])
+    resp = hide_taken(client, draw, range=str(shown_range))
+    content = text(resp)
+    assert f'name="range" value="{expected_range}"' in content
+    for n in left:
+        assert (f'id="draw-number-{number(draw, n).id}"' in content) == (
+            (n - 1) // 100 == expected_range
+        )
 
 
 def test_without_javascript(client, draw):
