@@ -46,14 +46,13 @@
                 <dl class="dispatch-order__details">
                     <dt>Customer</dt>
                     <dd>{{ order.name|default:"-" }}</dd>
+                    <dt>Email</dt>
+                    <dd>{% if order.email %}<a href="mailto:{{ order.email }}">{{ order.email }}</a>{% else %}-{% endif %}</dd>
                     {% if order.phone %}
                         <dt>Mobile</dt>
                         <dd><a href="tel:{{ order.phone }}">{{ order.phone }}</a></dd>
                     {% endif %}
-                    {% if order.is_collected %}
-                        <dt>Email</dt>
-                        <dd><a href="mailto:{{ order.email }}">{{ order.email }}</a></dd>
-                    {% else %}
+                    {% if not order.is_collected %}
                         <dt>Address</dt>
                         <dd>
                             {{ order.shipping_address|linebreaksbr|default:"-" }}

@@ -92,9 +92,10 @@ def test_orders_to_send(dispatcher_client, shop_variants, dispatcher):
     assert "1 Road<br>Town" in page
     assert "2 x</strong> Test Product - Mug" in page
     assert "Mark as shipped" in page
-    # collections: the customer's email, not an address
     assert "Mark as collected" in page
-    assert 'href="mailto:c@test.com"' in page
+    # the customer's email and mobile number, for deliveries and collections
+    assert page.count('href="mailto:c@test.com"') == 2
+    assert page.count('href="tel:07700 900123"') == 2
 
 
 def test_nothing_to_send(dispatcher_client):
