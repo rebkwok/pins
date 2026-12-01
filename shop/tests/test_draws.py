@@ -472,7 +472,7 @@ def test_release_not_allowed(admin_client, numbers_draw, number):
 
 
 @pytest.mark.parametrize("export", ["csv", "xlsx"])
-def test_numbers_download(admin_client, numbers_draw, freezer, export):
+def test_numbers_download(admin_client, numbers_draw, export):
     draw, _ = numbers_draw
     resp = admin_client.get(numbers_url(draw, export=export))
     assert resp.status_code == 200
