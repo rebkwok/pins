@@ -343,7 +343,7 @@ def test_add_to_basket(rf, product):
     resp = add_to_basket(request, product.id)
     content = resp.content.decode()
     # 3 items in basket
-    assert 'aria-label="Basket (3 items)"' in content
+    assert '<span class="shop-basket-link__count">3</span>' in content
     # the "Added!" message, with a link to the basket
     assert "Added!" in content
     assert f"<a href='{reverse('shop:basket')}'>Go to basket</a>" in content
@@ -377,7 +377,7 @@ def test_add_to_basket_out_of_stock(rf, basket, product):
     resp = add_to_basket(request, product.id)
     content = resp.content.decode()
     # 4 item now in basket
-    assert 'aria-label="Basket (4 items)"' in content
+    assert '<span class="shop-basket-link__count">4</span>' in content
 
     # variant 1 out of stock; another variant still in stock, so quantity and +/- buttons still shown
     assert (
@@ -400,7 +400,7 @@ def test_add_to_basket_out_of_stock(rf, basket, product):
     resp = add_to_basket(request, product.id)
     content = resp.content.decode()
     # 6 items now in basket
-    assert 'aria-label="Basket (6 items)"' in content
+    assert '<span class="shop-basket-link__count">6</span>' in content
 
     # so quantity and +/- buttons hidden
     assert (
@@ -429,7 +429,7 @@ def test_add_to_basket_cant_increase(rf, product):
     resp = add_to_basket(request, product.id)
     content = resp.content.decode()
     # no items in basket
-    assert 'aria-label="Basket (0 items)"' in content
+    assert '<span class="shop-basket-link__count">0</span>' in content
     # how many are available, with the stock note and quantity up to date
     assert "Only 1 available</div>" in content
     assert "Only 1 left" in content

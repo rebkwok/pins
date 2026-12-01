@@ -112,7 +112,7 @@ def test_add_to_basket(client, entries, entry):
     )
     content = resp.content.decode()
     assert "Added!" in content
-    assert 'aria-label="Basket (250 items)"' in content
+    assert '<span class="shop-basket-link__count">250</span>' in content
     assert stock(entry) == 0
     # the added variant stays selected, and the basket has no max for it
     basket = Basket.objects.get()
