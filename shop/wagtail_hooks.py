@@ -1,11 +1,15 @@
+import django_filters
 from django.contrib import messages
+from django.db.models import Q
 from django.shortcuts import redirect
 from django.template.defaultfilters import pluralize
 from django.templatetags.static import static
 from django.urls import path, reverse
+from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from wagtail import hooks
+from wagtail.admin.filters import WagtailFilterSet
 from wagtail.admin.admin_url_finder import AdminURLFinder
 from wagtail.admin.menu import MenuItem
 from wagtail.admin.viewsets.base import ViewSet
@@ -36,11 +40,13 @@ from .admin_views import (
 from . import activity
 from .admin_activity import ShopActivityViewSet
 from .models import (
+    DRAWS_CATEGORY_SLUG,
     PRODUCT_VARIANT_PANELS,
     SHOP_COLLECTION,
     Category,
     NO_NOTIFY_ADDRESSES_WARNING,
     DiscountCode,
+    Draw,
     Offer,
     Order,
     ShopSettings,
@@ -108,6 +114,19 @@ class CategoryChooserViewSet(SnippetChooserViewSet):
     form_fields = ["title"]
     create_action_label = "Add a category"
 
+    def get_object_list(self):
+        return shop_categories()
+
+
+def shop_categories():
+    """The categories in the admin: not the Draws category (see Draw)"""
+    return Category.objects.exclude(slug=DRAWS_CATEGORY_SLUG)
+
+
+def stock_products():
+    """The products in the shop stock lists and choosers: not draws (see Draw)"""
+    return Product.objects.filter(kind=Product.STANDARD)
+
 
 class CategoryViewSet(ShopViewSet):
     model = Category
@@ -118,6 +137,9 @@ class CategoryViewSet(ShopViewSet):
     search_fields = ("title",)
     chooser_viewset_class = CategoryChooserViewSet
 
+    def get_queryset(self, request):
+        return shop_categories()
+
 
 def category_crumb(category):
     """A breadcrumb for a category: its products in the Products list"""
@@ -127,8 +149,18 @@ def category_crumb(category):
     }
 
 
+def draw_edit_redirect(product):
+    """A draw (or its number) opened as a product goes to the draw's own page"""
+    return redirect("wagtailsnippets_shop_draw:edit", product.pk)
+
+
 class ProductEditView(ShopEditView):
     """Breadcrumbs: Home > Shop stock > Products > category > product"""
+
+    def get(self, request, *args, **kwargs):
+        if self.object.is_draw:
+            return draw_edit_redirect(self.object)
+        return super().get(request, *args, **kwargs)
 
     def get_breadcrumbs_items(self):
         items = super().get_breadcrumbs_items()
@@ -140,6 +172,11 @@ class ProductVariantEditView(ShopEditView):
     Breadcrumbs: Home > Shop stock > Product variants > category > product >
     variant
     """
+
+    def get(self, request, *args, **kwargs):
+        if self.object.product.is_draw:
+            return draw_edit_redirect(self.object.product)
+        return super().get(request, *args, **kwargs)
 
     def get_breadcrumbs_items(self):
         items = super().get_breadcrumbs_items()
@@ -162,6 +199,19 @@ class ProductIndexView(SnippetIndexView):
     show_other_searches = True
 
 
+class ProductFilterSet(WagtailFilterSet):
+    category = django_filters.ModelChoiceFilter(queryset=shop_categories())
+
+    class Meta:
+        model = Product
+        fields = ["category"]
+
+
+class ProductChooserViewSet(SnippetChooserViewSet):
+    def get_object_list(self):
+        return stock_products()
+
+
 class ProductViewSet(ShopViewSet):
     model = Product
     list_display = (
@@ -172,13 +222,14 @@ class ProductViewSet(ShopViewSet):
         BooleanColumn("live"),
         "variants_link",
     )
-    list_filter = ("category",)
+    filterset_class = ProductFilterSet
     search_fields = ("name", "category__title")
     index_view_class = ProductIndexView
     edit_view_class = ProductEditView
+    chooser_viewset_class = ProductChooserViewSet
 
     def get_queryset(self, request):
-        return Product.objects.select_related("category", "shipping_rate").order_by(
+        return stock_products().select_related("category", "shipping_rate").order_by(
             *PRODUCT_ORDERING
         )
 
@@ -187,6 +238,17 @@ class ProductVariantChooserViewSet(SnippetChooserViewSet):
     # Can be limited to a product's variants (?product=<id>), e.g. an offer
     # item's variant, by its product (see OfferPart.panels)
     url_filter_parameters = ["product"]
+
+    def get_object_list(self):
+        return ProductVariant.objects.filter(product__kind=Product.STANDARD)
+
+
+class ProductVariantFilterSet(WagtailFilterSet):
+    product = django_filters.ModelChoiceFilter(queryset=stock_products())
+
+    class Meta:
+        model = ProductVariant
+        fields = ["product"]
 
 
 class ProductVariantViewSet(ShopViewSet):
@@ -207,14 +269,14 @@ class ProductVariantViewSet(ShopViewSet):
         "stock_display",
         BooleanColumn("live"),
     )
-    list_filter = ("product",)
+    filterset_class = ProductVariantFilterSet
     search_fields = ("product__name", "variant_name", "colour", "size")
     edit_view_class = ProductVariantEditView
     chooser_viewset_class = ProductVariantChooserViewSet
 
     def get_queryset(self, request):
         # Each product's variants are listed together, in the product's order
-        return ProductVariant.objects.select_related(
+        return ProductVariant.objects.filter(product__kind=Product.STANDARD).select_related(
             "product__category"
         ).order_by(
             *(f"product__{field}" for field in PRODUCT_ORDERING),
@@ -240,6 +302,45 @@ class OfferViewSet(ShopViewSet):
     list_display = ("name", "price", "items_display", "status", "start_date", "end_date")
     list_filter = ("active",)
     search_fields = ("name",)
+
+
+class DrawFilterSet(WagtailFilterSet):
+    CURRENT = "current"
+    PAST = "past"
+    when = django_filters.ChoiceFilter(
+        label="Show",
+        choices=[(CURRENT, "Current (live, not closed)"), (PAST, "Past (closed or not live)")],
+        method="filter_when",
+        empty_label="All",
+    )
+
+    class Meta:
+        model = Draw
+        fields = []
+
+    def filter_when(self, queryset, name, value):
+        current = Q(live=True) & (Q(sales_close__isnull=True) | Q(sales_close__gt=timezone.now()))
+        # (only called with one of the choices)
+        return queryset.filter(current) if value == self.CURRENT else queryset.exclude(current)
+
+
+class DrawViewSet(ShopViewSet):
+    """
+    Shop admin > Draws: draws (e.g. 50/50s), whose numbers are product variants
+    (see Draw), kept out of the shop stock lists
+    """
+
+    model = Draw
+    shop_menu_label = SHOP_ADMIN_MENU_LABEL
+    icon = "list-ol"
+    menu_label = "Draws"
+    list_display = ("name", "numbers_display", "money_display", "sales_close", "status_display")
+    filterset_class = DrawFilterSet
+    search_fields = ("name",)
+
+    def get_queryset(self, request):
+        # Newest first
+        return Draw.objects.order_by("-pk")
 
 
 class DiscountCodeViewSet(ShopViewSet):
@@ -459,6 +560,7 @@ class ShopAdminGroup(SnippetViewSetGroup):
         SaleViewSet,
         OfferViewSet,
         DiscountCodeViewSet,
+        DrawViewSet,
         ShippingRateViewSet,
         ShopFAQViewSet,
         ShopSettingsViewSet,
@@ -556,6 +658,13 @@ def remind_to_check_stock(request, instance):
     for reminder in getattr(instance, "stock_reminders", []):
         messages.warning(request, reminder)
     # e.g. a product's items still to send moved to its new dispatcher
+    for message in getattr(instance, "admin_messages", []):
+        messages.info(request, message)
+
+
+@hooks.register("after_create_snippet")
+def show_admin_messages(request, instance):
+    # e.g. a new draw's numbers added
     for message in getattr(instance, "admin_messages", []):
         messages.info(request, message)
 

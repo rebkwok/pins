@@ -53,6 +53,8 @@ from wagtail.snippets.widgets import AdminSnippetChooser
 
 from common.users import real_users_q
 
+from .status import OrderStatus
+
 
 # DISPATCHERS
 
@@ -777,6 +779,11 @@ class CategoryProductsPanel(Panel):
 # which shows just the offers; categories can't have this web address
 OFFERS_CATEGORY_SLUG = "special-offers"
 
+# Draws (see Draw) are all in the Draws category, which the shop manages: it
+# isn't in the admin's categories, and other categories can't have its web
+# address
+DRAWS_CATEGORY_SLUG = "draws"
+
 
 class Category(models.Model):
     """
@@ -842,6 +849,10 @@ class Category(models.Model):
             raise ValidationError(
                 {field: f"'{self.slug}' is the shop's web address for its special offers: choose another."}
             )
+        if self.slug == DRAWS_CATEGORY_SLUG:
+            raise ValidationError(
+                {field: f"'{self.slug}' is the shop's web address for its draws: choose another."}
+            )
 
     def save(self, *args, **kwargs):
         self.slug = self.slug or slugify(self.title)
@@ -850,6 +861,18 @@ class Category(models.Model):
             last = Category.objects.aggregate(last=models.Max("sort_order"))["last"]
             self.sort_order = 0 if last is None else last + 1
         super().save(*args, **kwargs)
+
+    @classmethod
+    def draws_category(cls):
+        """The Draws category, made when the first draw is"""
+        category = cls.objects.filter(slug=DRAWS_CATEGORY_SLUG).first()
+        if category is None:
+            # (titles are unique: a category the shop made may be called "Draws")
+            title = "Draws"
+            if cls.objects.filter(title__iexact=title).exists():
+                title = "50/50 draws"
+            category = cls.objects.create(title=title, slug=DRAWS_CATEGORY_SLUG)
+        return category
 
     def get_product_count(self):
         return f"{self.live_products.count()} live ({self.products.count()} total)"
@@ -1647,6 +1670,23 @@ class Product(ClusterableModel):
         ),
     )
 
+    # A product, or a draw (e.g. a 50/50), whose numbers are its variants, each
+    # with a stock of 1 (see Draw)
+    STANDARD = "standard"
+    DRAW = "draw"
+    kind = models.CharField(
+        max_length=20,
+        choices=[(STANDARD, "Product"), (DRAW, "Draw")],
+        default=STANDARD,
+        editable=False,
+    )
+    sales_close = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Closes",
+        help_text="For a draw: when its sales close.",
+    )
+
     panels = [
         MultiFieldPanel(
             [
@@ -1766,7 +1806,17 @@ class Product(ClusterableModel):
                 f"order{pluralize(order_count)}, {to}."
             ]
 
+    @property
+    def is_draw(self):
+        return self.kind == self.DRAW
+
     def clean(self):
+        if (
+            not self.is_draw
+            and self.category_id is not None
+            and self.category.slug == DRAWS_CATEGORY_SLUG
+        ):
+            raise ValidationError({"category": "Only draws go in the Draws category."})
         if self.requires_shipping and self.shipping_rate_id is None:
             raise ValidationError(
                 {"shipping_rate": "Choose a shipping rate for a product that needs shipping."}
@@ -2050,6 +2100,9 @@ class ProductVariant(Orderable):
     colour = models.CharField(blank=True, default="")
     size = models.CharField(blank=True, default="")
 
+    # A draw's number (see Draw); None for other products' variants
+    draw_number = models.PositiveIntegerField(null=True, blank=True, editable=False)
+
     # Inherit Orderable's Meta, so variants are ordered by sort_order
     class Meta(Orderable.Meta):
         constraints = [
@@ -2064,7 +2117,12 @@ class ProductVariant(Orderable):
                     "This product already has a variant with this name, colour "
                     "and size."
                 ),
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["product", "draw_number"],
+                condition=Q(draw_number__isnull=False),
+                name="unique_draw_number",
+            ),
         ]
 
     def __str__(self):
@@ -2212,6 +2270,9 @@ class ProductVariant(Orderable):
         Is this product variant currently on sale?
         Return a sale item (SaleCategory or SaleProduct) or None
         """
+        if self.product.is_draw:
+            # (every number in a draw costs the same)
+            return None
         current_sale = Sale.current_sale()
         if current_sale:
             # Look for products on sale first; these can override their category discounts
@@ -2246,6 +2307,211 @@ class ProductVariant(Orderable):
     @property
     def code(self):
         return str(self.id)
+
+
+# The most numbers a draw can have
+MAX_DRAW_NUMBERS = 1000
+
+
+class DrawAdminForm(WagtailAdminModelForm):
+    """
+    A draw's numbers are given as a range, e.g. 1 to 100; saving creates the
+    numbers it doesn't have yet (numbers are never removed, as they may have
+    been sold)
+    """
+
+    numbers_from = forms.IntegerField(min_value=1, label="Numbers from")
+    numbers_to = forms.IntegerField(min_value=1, label="to")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        first, last = self.instance.number_range() if self.instance.pk else (None, None)
+        self.existing_range = (first, last)
+        self.initial.setdefault("numbers_from", first or 1)
+        self.initial.setdefault("numbers_to", last or 100)
+        if self.instance.pk is None:
+            self.initial.setdefault("price", 2)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        first, last = cleaned_data.get("numbers_from"), cleaned_data.get("numbers_to")
+        if first is None or last is None:
+            return cleaned_data
+        if last < first:
+            self.add_error("numbers_to", "The last number can't be less than the first.")
+        elif last - first + 1 > MAX_DRAW_NUMBERS:
+            self.add_error("numbers_to", f"A draw can have at most {MAX_DRAW_NUMBERS} numbers.")
+        existing_first, existing_last = self.existing_range
+        if existing_first is not None and (first > existing_first or last < existing_last):
+            self.add_error(
+                "numbers_to" if last < existing_last else "numbers_from",
+                f"The draw already has numbers {existing_first} to {existing_last}, which "
+                "can't be removed (they may have been sold). Numbers can only be added.",
+            )
+        return cleaned_data
+
+    def save(self, commit=True):
+        draw = super().save(commit=commit)
+        if commit:
+            added = draw.add_numbers(
+                self.cleaned_data["numbers_from"], self.cleaned_data["numbers_to"]
+            )
+            if added:
+                draw.admin_messages = [f"{added} number{pluralize(added)} added to the draw."]
+        return draw
+
+
+class DrawManager(models.Manager):
+    def get_queryset(self):
+        return super().get_queryset().filter(kind=Product.DRAW)
+
+
+class Draw(Product):
+    """
+    A draw (e.g. a 50/50): customers buy numbers, and the winner is picked
+    (offline) from the numbers sold. A product whose variants are its numbers,
+    each with a stock of 1, so baskets, orders and refunds work as usual. Draws
+    have their own admin (Shop admin > Draws), and are left out of the shop
+    stock lists; they're in the Draws category, aren't shipped, and aren't in
+    sales, offers or discount codes.
+    """
+
+    objects = DrawManager()
+    base_form_class = DrawAdminForm
+
+    # Orders that have been paid (and not refunded)
+    PAID_STATUSES = [
+        OrderStatus.PROCESSING,
+        OrderStatus.PARTIALLY_SHIPPED,
+        OrderStatus.SHIPPED,
+        OrderStatus.COMPLETED,
+    ]
+
+    panels = [
+        MultiFieldPanel(
+            [
+                FieldPanel("name"),
+                FieldPanel("description", help_text="Shown with the draw in the shop."),
+                FieldPanel("price", heading="Price per number", help_text=""),
+                FieldPanel(
+                    "live",
+                    help_text="Shown in the shop. Untick to hide it (and stop sales).",
+                ),
+            ],
+            heading="Draw",
+        ),
+        InlinePanel(
+            "product_images",
+            heading="Images",
+            label="Image",
+            help_text="Shown in this order (use the arrows to reorder them).",
+        ),
+        MultiFieldPanel(
+            [
+                FieldRowPanel([FieldPanel("numbers_from"), FieldPanel("numbers_to")]),
+                HelpPanel(
+                    content=(
+                        "Saving adds any numbers the draw doesn't have yet. Numbers "
+                        "can be added later (e.g. 101 to 150), but not removed."
+                    )
+                ),
+                FieldPanel(
+                    "sales_close",
+                    help_text=(
+                        "Optional: sales close automatically at this time. (You can "
+                        "also close them by unticking Live.)"
+                    ),
+                ),
+            ],
+            heading="Numbers",
+        ),
+    ]
+
+    class Meta:
+        proxy = True
+        verbose_name = "draw"
+
+    def _apply_draw_settings(self):
+        """What every draw has: it's in the Draws category, and isn't shipped"""
+        self.kind = Product.DRAW
+        if self.category_id is None:
+            self.category = Category.draws_category()
+        self.requires_shipping = False
+        self.shipping_rate = None
+        self.dispatcher = None
+        self.notify_dispatcher = False
+        self.unlimited_stock = False
+        self.shares_stock = False
+
+    def clean(self):
+        self._apply_draw_settings()
+        super().clean()
+
+    def save(self, *args, **kwargs):
+        self._apply_draw_settings()
+        super().save(*args, **kwargs)
+
+    def number_range(self):
+        """The draw's first and last numbers ((None, None) if it has none)"""
+        numbers = self.variants.aggregate(
+            first=models.Min("draw_number"), last=models.Max("draw_number")
+        )
+        return numbers["first"], numbers["last"]
+
+    def add_numbers(self, first, last):
+        """
+        Create the numbers from first to last that the draw doesn't have yet;
+        returns how many were added
+        """
+        existing = set(self.variants.values_list("draw_number", flat=True))
+        new = [
+            ProductVariant(
+                product=self,
+                variant_name=f"Number {number}",
+                draw_number=number,
+                sort_order=number,
+                stock=1,
+            )
+            for number in range(first, last + 1)
+            if number not in existing
+        ]
+        ProductVariant.objects.bulk_create(new)
+        return len(new)
+
+    # For the admin list
+
+    def _paid_items(self):
+        return order_items_for_variants(self.variants.values_list("id", flat=True)).filter(
+            order__status__in=self.PAID_STATUSES
+        )
+
+    def numbers_display(self):
+        """e.g. "37 sold, 61 left (of 100)" """
+        total = self.variants.count()
+        sold = self._paid_items().values("product_id").distinct().count()
+        left = self.variants.filter(live=True, stock__gt=0).count()
+        return f"{sold} sold, {left} left (of {total})"
+
+    numbers_display.short_description = "Numbers"
+
+    def money_display(self):
+        """The money taken for numbers in paid orders"""
+        total = self._paid_items().aggregate(total=models.Sum("total"))["total"] or 0
+        return f"£{total:,.2f}"
+
+    money_display.short_description = "Taken"
+
+    def is_closed(self):
+        return self.sales_close is not None and self.sales_close <= timezone.now()
+
+    def status_display(self):
+        if not self.live:
+            return "Not live"
+        if self.is_closed():
+            return "Closed"
+        return "On sale"
+
+    status_display.short_description = "Status"
 
 
 # The order the shop shows its products in
@@ -2641,6 +2907,8 @@ class OfferPart(Orderable):
         return str(self.variant or self.product)
 
     def clean(self):
+        if self.product_id and self.product.is_draw:
+            raise ValidationError({"product": "Draws can't be in offers."})
         if self.variant_id and self.product_id and self.variant.product_id != self.product_id:
             raise ValidationError({"variant": "Choose one of the product's variants."})
 
@@ -2922,6 +3190,8 @@ DISCOUNT_CODE_IN_USE = "Discount code is no longer valid."
 # (It would leave less than a card payment's minimum to pay; rare, and a
 # customer who's used a code to pay nothing wouldn't expect it, so not explained)
 DISCOUNT_CODE_TOO_LITTLE_LEFT = "Discount cannot be applied to this basket."
+# (Draw numbers can't be paid for with a discount code)
+DISCOUNT_CODE_DRAWS_ONLY = "Discount codes can't be used for draw numbers."
 
 
 def basket_variants(request):

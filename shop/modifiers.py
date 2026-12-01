@@ -5,6 +5,7 @@ from salesman.basket.modifiers import BasketModifier
 
 from .models import (
     DISCOUNT_CODE_INVALID,
+    DISCOUNT_CODE_DRAWS_ONLY,
     DISCOUNT_CODE_TOO_LITTLE_LEFT,
     DISCOUNT_ROW,
     MIN_CARD_PAYMENT,
@@ -180,7 +181,7 @@ def offer_nudges(offers, units, used):
 class DiscountModifier(BasketModifier):
     """
     Apply the basket's discount code, as an amount off the whole basket
-    (including shipping, and after sale prices). Never takes the total below
+    (including shipping, and after sale prices), except draw numbers. Never takes the total below
     zero, and isn't applied if it would leave less than a card payment's minimum
     to pay.
 
@@ -200,8 +201,19 @@ class DiscountModifier(BasketModifier):
         code = basket.discount_code
         problem = DISCOUNT_CODE_INVALID if code is None else code.unavailable_reason(basket)
         if problem is None:
-            amount = min(code.amount, basket.total)
-            if 0 < basket.total - amount < MIN_CARD_PAYMENT:
+            # (not for draw numbers: every number in a draw costs the same)
+            draws_total = sum(
+                (
+                    item.total
+                    for item in basket.get_items()
+                    if item.product is not None and item.product.product.is_draw
+                ),
+                Decimal(0),
+            )
+            amount = min(code.amount, basket.total - draws_total)
+            if amount <= 0:
+                problem = DISCOUNT_CODE_DRAWS_ONLY
+            elif 0 < basket.total - amount < MIN_CARD_PAYMENT:
                 problem = DISCOUNT_CODE_TOO_LITTLE_LEFT
         if problem is not None:
             basket.discount_problem = problem
