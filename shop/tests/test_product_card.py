@@ -319,7 +319,7 @@ def test_basket_icon_in_navigation(client, shop_pages):
     navigation = content[content.index('<div class="navigation" data-navigation>'):]
     navigation = navigation[: navigation.index('<div class="breadcrumb')] if '<div class="breadcrumb' in navigation else navigation
     assert '<div id="basket-icon" class="navigation__basket">' in navigation
-    assert 'aria-label="Basket (0 items)"' in content
+    assert '<span class="shop-basket-link__count">0</span>' in content
 
 
 def test_no_basket_icon_on_other_pages(client, home_page):
