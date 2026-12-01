@@ -92,6 +92,8 @@ def test_shop_manager_group():
         "access_admin",
         "change_order",
         "view_order",
+        # (Draw activity: draws' numbers and buyers)
+        "view_draw",
     }
     assert not group.collection_permissions.exists()
 
@@ -103,7 +105,14 @@ def test_shop_admin_menu(client):
     # (and Dispatcher activity, where they can see the dispatchers, but not
     # change them)
     # (and no Images: they add images from products' pages)
-    assert set(items) == {"orders", "dispatcher-activity", "shop-help", "shop-stock", "shop-admin"}
+    assert set(items) == {
+        "orders",
+        "dispatcher-activity",
+        "draw-activity",
+        "shop-help",
+        "shop-stock",
+        "shop-admin",
+    }
     assert items["shop-stock"] == ["categories", "products", "product-variants"]
     assert items["shop-admin"] == [
         "sales",
@@ -118,7 +127,13 @@ def test_shop_admin_menu(client):
 
 
 def test_shop_manager_menu(client):
-    assert set(menu(client, user_in("Shop manager"))) == {"orders", "dispatcher-activity", "shop-help"}
+    # (Draw activity, but not the Shop admin menu, for draws)
+    assert set(menu(client, user_in("Shop manager"))) == {
+        "orders",
+        "dispatcher-activity",
+        "draw-activity",
+        "shop-help",
+    }
 
 
 def test_superuser_menu(client):
@@ -132,6 +147,7 @@ def test_superuser_menu(client):
         "facebook-changes",
         "orders",
         "dispatcher-activity",
+        "draw-activity",
         "shop-stock",
         "shop-admin",
         "shop-help",

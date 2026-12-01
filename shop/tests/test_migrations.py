@@ -173,3 +173,16 @@ def test_draw_permissions_migration(migrations):
 
     apps = migrations([("shop", "0008_order_item_ordering")])
     assert not permissions(apps.get_model("auth", "Group").objects.get(name="Shop admins")) & draw_permissions
+
+@pytest.mark.django_db(transaction=True)
+def test_shop_manager_view_draws_migration(migrations):
+    apps = migrations([("shop", "0009_draws")])
+    # (other transactional tests may have flushed the group)
+    group, _ = apps.get_model("auth", "Group").objects.get_or_create(name="Shop manager")
+    assert "shop.view_draw" not in permissions(group)
+
+    apps = migrations([("shop", "0010_shop_manager_view_draws")])
+    assert "shop.view_draw" in permissions(apps.get_model("auth", "Group").objects.get(name="Shop manager"))
+
+    apps = migrations([("shop", "0009_draws")])
+    assert "shop.view_draw" not in permissions(apps.get_model("auth", "Group").objects.get(name="Shop manager"))

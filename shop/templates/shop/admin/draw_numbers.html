@@ -1,0 +1,87 @@
+{% extends "wagtailadmin/generic/base.html" %}
+{% load wagtailadmin_tags shoptags %}
+
+{# A draw's numbers and who bought them (admin_draws.DrawNumbersView) #}
+
+{% block main_content %}
+    <div class="draw-numbers">
+        <p class="draw-numbers__totals">
+            <strong>{{ sold }} of {{ total }} sold</strong> ({{ money_taken|gbp }} taken).
+            {% for status, count in counts.items %}{% if status != "Sold" %}{{ status }}: {{ count }}. {% endif %}{% endfor %}
+        </p>
+        <div class="draw-numbers__intro">
+            <p class="help">
+                Each number, with its buyer if it's been ordered. Only <strong>Sold</strong>
+                numbers (in paid orders) are in the draw. Numbers in a basket or awaiting
+                payment may be sold or come back on sale.
+                {% if can_release %}A refunded number stays taken until you put it back on sale.{% endif %}
+            </p>
+            <div class="draw-numbers__downloads">
+                <a href="?export=xlsx" class="button button-secondary button--icon">{% icon name="download" wrapped=1 %}Download (Excel)</a>
+                <a href="?export=csv" class="button button-secondary button--icon">{% icon name="download" wrapped=1 %}Download (CSV)</a>
+            </div>
+        </div>
+
+        <nav class="draw-numbers__tabs" aria-label="Numbers">
+            <a href="?"{% if not show %} aria-current="page"{% endif %}>All</a>
+            <a href="?show=sold"{% if show == "sold" %} aria-current="page"{% endif %}>Sold</a>
+            <a href="?show=unsold"{% if show == "unsold" %} aria-current="page"{% endif %}>Not sold</a>
+        </nav>
+
+        {% if rows %}
+            <table class="listing draw-numbers__table">
+                <thead>
+                    <tr>
+                        <th>Number</th>
+                        <th>Status</th>
+                        <th>Name</th>
+                        <th>Email</th>
+                        <th>Phone</th>
+                        <th>Order</th>
+                        <th>Ordered</th>
+                        {% if can_release %}<th><span class="w-sr-only">Actions</span></th>{% endif %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in rows %}
+                        <tr class="draw-numbers__row--{{ row.status|slugify }}">
+                            <td><strong>{{ row.number }}</strong></td>
+                            <td>{{ row.status }}</td>
+                            <td>{{ row.name }}</td>
+                            <td>{% if row.email %}<a href="mailto:{{ row.email }}">{{ row.email }}</a>{% endif %}</td>
+                            <td>{% if row.phone %}<a href="tel:{{ row.phone }}">{{ row.phone }}</a>{% endif %}</td>
+                            <td>{% if row.order %}<a href="{% url 'shop_orders:edit' row.order.pk %}">{{ row.order_ref }}</a>{% endif %}</td>
+                            <td>{{ row.date|date:"j M Y, H:i" }}</td>
+                            {% if can_release %}
+                                <td>
+                                    {% if row.can_release %}
+                                        <form method="post">
+                                            {% csrf_token %}
+                                            <button type="submit" name="release" value="{{ row.variant_id }}" class="button button-small button-secondary">Put back on sale</button>
+                                        </form>
+                                    {% endif %}
+                                </td>
+                            {% endif %}
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% else %}
+            <p>No numbers to show.</p>
+        {% endif %}
+    </div>
+    <style>
+        .draw-numbers { margin-top: 1.5rem; }
+        .draw-numbers__totals { font-size: 1.1em; }
+        .draw-numbers__intro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+        .draw-numbers__intro .help { margin: 0; max-width: 40rem; }
+        .draw-numbers__downloads { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+        .draw-numbers__downloads .button .icon-wrapper { margin-inline-end: 0.5rem; }
+        .draw-numbers__tabs { display: flex; gap: 1.5rem; border-bottom: 1px solid var(--w-color-border-furniture); margin-bottom: 1rem; }
+        .draw-numbers__tabs a { padding: 0.5rem 0; text-decoration: none; color: var(--w-color-text-label); border-bottom: 3px solid transparent; }
+        .draw-numbers__tabs a[aria-current="page"] { border-bottom-color: currentcolor; font-weight: 600; }
+        .draw-numbers__table td { vertical-align: middle; }
+        .draw-numbers__table form { margin: 0; }
+        .draw-numbers__row--unsold td, .draw-numbers__row--not-live td { color: var(--w-color-text-meta); }
+    </style>
+{% endblock %}

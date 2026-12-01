@@ -2403,6 +2403,20 @@ class DrawAdminForm(WagtailAdminModelForm):
         return draw
 
 
+class DrawNumbersLinkPanel(MessagePanel):
+    """On an existing draw's page: how many numbers are sold, and a link to the buyers"""
+
+    class BoundPanel(MessagePanel.BoundPanel):
+        def get_message(self):
+            if self.instance.pk is None:
+                return None
+            return format_html(
+                '{}. <a href="{}">See who bought each number</a>',
+                self.instance.numbers_summary(),
+                self.instance.numbers_url(),
+            )
+
+
 class DrawManager(models.Manager):
     def get_queryset(self):
         return super().get_queryset().filter(kind=Product.DRAW)
@@ -2430,11 +2444,12 @@ class Draw(Product):
     ]
 
     panels = [
+        DrawNumbersLinkPanel(),
         MultiFieldPanel(
             [
                 FieldPanel("name"),
                 FieldPanel("description", help_text="Shown with the draw in the shop."),
-                FieldPanel("price", heading="Price per number", help_text=""),
+                FieldPanel("price", heading="Price per number", help_text="Every number costs the same."),
                 FieldPanel(
                     "live",
                     help_text="Shown in the shop. Untick to hide it (and stop sales).",
@@ -2527,12 +2542,20 @@ class Draw(Product):
             order__status__in=self.PAID_STATUSES
         )
 
-    def numbers_display(self):
+    def numbers_summary(self):
         """e.g. "37 sold, 61 left (of 100)" """
         total = self.variants.count()
         sold = self._paid_items().values("product_id").distinct().count()
         left = self.variants.filter(live=True, stock__gt=0).count()
         return f"{sold} sold, {left} left (of {total})"
+
+    def numbers_url(self):
+        """The admin page of the draw's numbers and buyers"""
+        return reverse("wagtailsnippets_shop_draw:numbers", args=(self.pk,))
+
+    def numbers_display(self):
+        """The numbers summary, linking to the numbers and buyers"""
+        return format_html('<a href="{}">{}</a>', self.numbers_url(), self.numbers_summary())
 
     numbers_display.short_description = "Numbers"
 

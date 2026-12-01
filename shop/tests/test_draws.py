@@ -3,6 +3,7 @@ Draws (e.g. 50/50s): a product whose variants are its numbers, each with a stock
 of 1, with its own admin (Shop admin > Draws), left out of the shop stock lists,
 sales, offers and discount codes.
 """
+import html
 import json
 from datetime import timedelta
 from decimal import Decimal
@@ -194,7 +195,8 @@ def draw_form_data(**fields):
 
 
 def messages_for(resp):
-    return [str(message) for message in get_messages(resp.wsgi_request)]
+    # (Wagtail's admin messages are escaped)
+    return [html.unescape(str(message)).strip() for message in get_messages(resp.wsgi_request)]
 
 
 def test_admin_add_form(admin_client):
@@ -207,6 +209,8 @@ def test_admin_add_form(admin_client):
         assert field not in form.fields
     content = resp.content.decode()
     assert "Price per number" in content
+    assert "Every number costs the same." in content
+    assert "unless the variant has its own" not in content
     assert "variants-TOTAL_FORMS" not in content
 
 
@@ -365,3 +369,211 @@ def test_draw_with_orders_not_deleted(admin_client, draw):
     resp = admin_client.post(reverse("wagtailsnippets_shop_draw:delete", args=(draw.pk,)))
     assert resp.status_code == 302
     assert Draw.objects.filter(pk=draw.pk).exists()
+
+
+# The draw's numbers and buyers (admin_draws)
+
+
+def numbers_url(draw, **params):
+    url = reverse("wagtailsnippets_shop_draw:numbers", args=(draw.pk,))
+    return url + ("?" + "&".join(f"{k}={v}" for k, v in params.items()) if params else "")
+
+
+@pytest.fixture
+def numbers_draw(draw):
+    """1, 2: sold; 3: refunded; 4: refunded, then sold again; 5: awaiting payment;
+    6: in a basket; 7: taken, with no order; 8: not live; the rest unsold"""
+    sold = paid_numbers(draw, [1, 2])
+    sold.name, sold.email, sold.phone = "Cat", "c@test.com", "07700 900123"
+    sold.save()
+    paid_numbers(draw, [3, 4], status=OrderStatus.REFUNDED)
+    paid_numbers(draw, [4])
+    paid_numbers(draw, [5], status=OrderStatus.HOLD)
+    basket = basket_with(draw.variants.get(draw_number=6))
+    draw.variants.filter(draw_number=7).update(stock=0)
+    draw.variants.filter(draw_number=8).update(live=False)
+    return draw, basket
+
+
+def statuses(draw):
+    from ..admin_draws import draw_number_rows
+
+    return [(row.number, row.status) for row in draw_number_rows(draw)[:9]]
+
+
+def test_number_statuses(numbers_draw):
+    draw, _ = numbers_draw
+    assert statuses(draw) == [
+        (1, "Sold"),
+        (2, "Sold"),
+        (3, "Refunded"),
+        (4, "Sold"),
+        (5, "Awaiting payment"),
+        (6, "In a basket"),
+        (7, "Not available"),
+        (8, "Not live"),
+        (9, "Unsold"),
+    ]
+
+
+def test_numbers_page(admin_client, numbers_draw):
+    draw, _ = numbers_draw
+    resp = admin_client.get(numbers_url(draw))
+    assert resp.status_code == 200
+    content = resp.content.decode()
+    # the draw's name in the header
+    assert "Christmas 50/50: numbers" in [item["label"] for item in resp.context["breadcrumbs_items"]]
+    assert "3 of 100 sold</strong> (£6.00 taken)" in content
+    assert "Refunded: 1." in content
+    assert '<a href="mailto:c@test.com">c@test.com</a>' in content
+    # only refunded and unavailable numbers can be put back on sale
+    assert content.count("Put back on sale") == 2
+    rows = resp.context["rows"]
+    assert len(rows) == 100
+    assert rows[0].name == "Cat"
+    assert rows[0].phone == "07700 900123"
+    assert [row.number for row in admin_client.get(numbers_url(draw, show="sold")).context["rows"]] == [1, 2, 4]
+    assert len(admin_client.get(numbers_url(draw, show="unsold")).context["rows"]) == 97
+
+
+def test_numbers_links(admin_client, numbers_draw):
+    draw, _ = numbers_draw
+    url = numbers_url(draw)
+    list_content = admin_client.get(reverse("wagtailsnippets_shop_draw:list")).content.decode()
+    assert f'<a href="{url}">3 sold, 92 left (of 100)</a>' in list_content
+    edit_content = admin_client.get(reverse("wagtailsnippets_shop_draw:edit", args=(draw.pk,))).content.decode()
+    assert f'3 sold, 92 left (of 100). <a href="{url}">See who bought each number</a>' in edit_content
+    # (not for a new draw)
+    assert "See who bought each number" not in admin_client.get(
+        reverse("wagtailsnippets_shop_draw:add")
+    ).content.decode()
+
+
+def test_release_number(admin_client, numbers_draw):
+    draw, _ = numbers_draw
+    refunded = draw.variants.get(draw_number=3)
+    resp = admin_client.post(numbers_url(draw, show="unsold"), {"release": str(refunded.pk)}, follow=True)
+    assert resp.redirect_chain[-1][0] == numbers_url(draw, show="unsold")
+    refunded.refresh_from_db()
+    assert refunded.stock == 1
+    assert "Number 3 is back on sale." in messages_for(resp)
+    assert statuses(draw)[2] == (3, "Unsold")
+
+
+@pytest.mark.parametrize("number", [1, 5, 6, 9])
+def test_release_not_allowed(admin_client, numbers_draw, number):
+    draw, _ = numbers_draw
+    variant = draw.variants.get(draw_number=number)
+    stock = variant.stock
+    resp = admin_client.post(numbers_url(draw), {"release": str(variant.pk)}, follow=True)
+    assert "That number can't be put back on sale" in messages_for(resp)[0]
+    variant.refresh_from_db()
+    assert variant.stock == stock
+
+
+@pytest.mark.parametrize("export", ["csv", "xlsx"])
+def test_numbers_download(admin_client, numbers_draw, freezer, export):
+    draw, _ = numbers_draw
+    resp = admin_client.get(numbers_url(draw, export=export))
+    assert resp.status_code == 200
+    assert draw.slug in resp["Content-Disposition"]
+    if export == "csv":
+        lines = b"".join(resp.streaming_content).decode().splitlines()
+        assert lines[0] == "Number,Status,Name,Email,Phone,Order,Ordered"
+        assert lines[1].startswith("1,Sold,Cat,c@test.com,07700 900123,")
+        assert lines[9] == "9,Unsold,,,,,"
+
+
+def test_numbers_permissions(client, numbers_draw):
+    draw, _ = numbers_draw
+    from django.contrib.auth.models import Permission
+
+    user = baker.make("auth.User", is_staff=True)
+    user.user_permissions.add(Permission.objects.get(codename="access_admin"))
+    client.force_login(user)
+    assert client.get(numbers_url(draw)).status_code == 302
+    # view only: no putting numbers back on sale
+    user.user_permissions.add(Permission.objects.get(codename="view_draw"))
+    resp = client.get(numbers_url(draw))
+    assert resp.status_code == 200
+    assert "Put back on sale" not in resp.content.decode()
+    refunded = draw.variants.get(draw_number=3)
+    assert client.post(numbers_url(draw), {"release": str(refunded.pk)}).status_code == 302
+    refunded.refresh_from_db()
+    assert refunded.stock == 0
+
+
+def test_numbers_shop_admins(client, numbers_draw):
+    from django.contrib.auth.models import Group
+
+    draw, _ = numbers_draw
+    user = baker.make("auth.User", is_staff=True)
+    user.groups.add(Group.objects.get(name="Shop admins"))
+    client.force_login(user)
+    assert "Put back on sale" in client.get(numbers_url(draw)).content.decode()
+
+
+# Draw activity: for the Shop manager group, who can see draws but not change them
+
+
+@pytest.fixture
+def manager_client(client):
+    from django.contrib.auth.models import Group
+
+    user = baker.make("auth.User", is_staff=True)
+    user.groups.add(Group.objects.get(name="Shop manager"))
+    client.force_login(user)
+    return client
+
+
+def test_draw_activity(manager_client, numbers_draw):
+    draw, _ = numbers_draw
+    older = Draw.objects.create(name="Summer 50/50", price=2, live=False)
+    resp = manager_client.get(reverse("shop_draw_activity:index"))
+    assert resp.status_code == 200
+    assert list(resp.context["draws"]) == [older, draw]
+    content = resp.content.decode()
+    # (as in Shop admin > Draws: the numbers link to the buyers)
+    assert f'<a href="{numbers_url(draw)}">3 sold, 92 left (of 100)</a>' in content
+    assert "£6.00" in content
+    assert "Not live" in content
+
+
+def test_draw_activity_none(manager_client):
+    assert "There aren't any draws yet." in manager_client.get(reverse("shop_draw_activity:index")).content.decode()
+
+
+def test_manager_numbers(manager_client, numbers_draw):
+    draw, _ = numbers_draw
+    resp = manager_client.get(numbers_url(draw))
+    assert resp.status_code == 200
+    content = resp.content.decode()
+    # back to Draw activity (not the Shop admin menu's Draws)
+    assert f'href="{reverse("shop_draw_activity:index")}"' in content
+    assert f'href="{reverse("wagtailsnippets_shop_draw:list")}"' not in content
+    assert "Put back on sale" not in content
+    assert manager_client.get(numbers_url(draw, export="xlsx")).status_code == 200
+
+
+def test_manager_no_shop_admin(manager_client, numbers_draw):
+    draw, _ = numbers_draw
+    refunded = draw.variants.get(draw_number=3)
+    manager_client.post(numbers_url(draw), {"release": str(refunded.pk)})
+    refunded.refresh_from_db()
+    assert refunded.stock == 0
+    # can't change draws
+    resp = manager_client.post(reverse("wagtailsnippets_shop_draw:edit", args=(draw.pk,)), draw_form_data(name="New"))
+    draw.refresh_from_db()
+    assert draw.name == "Christmas 50/50"
+
+
+def test_draw_activity_not_for_others(client):
+    from django.contrib.auth.models import Permission
+
+    user = baker.make("auth.User", is_staff=True)
+    user.user_permissions.add(Permission.objects.get(codename="access_admin"))
+    client.force_login(user)
+    resp = client.get(reverse("shop_draw_activity:index"))
+    # (Wagtail redirects with a "permission denied" message)
+    assert resp.status_code == 302
+    assert resp.url == reverse("wagtailadmin_home")

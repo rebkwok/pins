@@ -1,0 +1,37 @@
+{% extends "wagtailadmin/generic/base.html" %}
+{% load wagtailadmin_tags %}
+
+{# The draws, linking to their numbers and buyers (admin_draws.DrawActivityView) #}
+
+{% block main_content %}
+    <div class="draw-activity">
+        {% if draws %}
+            <table class="listing">
+                <thead>
+                    <tr>
+                        <th>Draw</th>
+                        <th>Numbers</th>
+                        <th>Taken</th>
+                        <th>Closes</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for draw in draws %}
+                        <tr>
+                            <td>{{ draw.name }}</td>
+                            {# (as in Shop admin > Draws: the numbers link to the buyers) #}
+                            <td>{{ draw.numbers_display }}</td>
+                            <td>{{ draw.money_display }}</td>
+                            <td>{{ draw.sales_close|date:"j M Y, H:i"|default:"-" }}</td>
+                            <td>{{ draw.status_display }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% else %}
+            <p>There aren't any draws yet.</p>
+        {% endif %}
+    </div>
+    <style>.draw-activity { margin-top: 1.5rem; }</style>
+{% endblock %}

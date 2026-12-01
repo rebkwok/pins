@@ -29,6 +29,7 @@ from wagtail.snippets.views.snippets import SnippetViewSet, SnippetViewSetGroup
 from common.admin_menu import PermissionMenuItem
 
 from .admin_dispatch import DispatchViewSet
+from .admin_draws import DrawActivityViewSet, DrawNumbersView, can_change_draws
 from .admin_orders import OrderPermissionPolicy, OrderViewSet
 from .admin_views import (
     SHOP_ADMIN_MENU_LABEL,
@@ -342,6 +343,23 @@ class DrawViewSet(ShopViewSet):
         # Newest first
         return Draw.objects.order_by("-pk")
 
+    @property
+    def menu_item_class(self):
+        # Only for those who can change draws: people who can only see them
+        # (e.g. the Shop manager group) have Draw activity instead, so they
+        # don't need the Shop admin menu
+        class DrawsMenuItem(MenuItem):
+            def is_shown(self, request):
+                return can_change_draws(request.user)
+
+        return DrawsMenuItem
+
+    def get_urlpatterns(self):
+        # Each draw's numbers and buyers
+        return super().get_urlpatterns() + [
+            path("<int:pk>/numbers/", DrawNumbersView.as_view(), name="numbers"),
+        ]
+
 
 class DiscountCodeViewSet(ShopViewSet):
     model = DiscountCode
@@ -627,6 +645,11 @@ def register_dispatch_viewset():
 @hooks.register("register_admin_viewset")
 def register_dispatchers_viewset():
     return DispatchersViewSet()
+
+
+@hooks.register("register_admin_viewset")
+def register_draw_activity_viewset():
+    return DrawActivityViewSet()
 
 
 @hooks.register("register_admin_viewset")
