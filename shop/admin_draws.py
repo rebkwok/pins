@@ -11,7 +11,8 @@ link to the buyers, as in Shop admin > Draws.
 
 from typing import NamedTuple
 
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.validators import validate_email
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import path, reverse
 from django.utils.functional import cached_property
@@ -25,11 +26,20 @@ from wagtail.admin.views.mixins import SpreadsheetExportMixin
 from wagtail.permission_policies import ModelPermissionPolicy
 
 from .admin_views import SHOP_ADMIN_MENU_LABEL
-from .models import Draw, Order, basket_items_for_variants, order_items_for_variants
+from .models import (
+    Draw,
+    DrawReservation,
+    Order,
+    RegularSupporter,
+    basket_items_for_variants,
+    order_items_for_variants,
+)
 from .status import OrderStatus
 
 # A number's status
 SOLD = "Sold"
+# (reserved for a regular supporter, or by hand: paid offline)
+RESERVED = "Reserved"
 AWAITING_PAYMENT = "Awaiting payment"
 IN_BASKET = "In a basket"
 UNSOLD = "Unsold"
@@ -40,6 +50,10 @@ REFUNDED = "Refunded"
 UNAVAILABLE = "Not available"
 
 DRAW_ACTIVITY_TITLE = "Draw activity"
+
+# The numbers in the draw: sold, reserved, and refunded (until they're put back
+# on sale)
+IN_DRAW = (SOLD, RESERVED, REFUNDED)
 
 # Orders being paid for (their numbers are held)
 AWAITING_STATUSES = [OrderStatus.CREATED, OrderStatus.HOLD, OrderStatus.FAILED]
@@ -52,18 +66,23 @@ class DrawNumberRow(NamedTuple):
     variant_id: int
     status: str
     order: Order | None = None
+    reservation: DrawReservation | None = None
+
+    @property
+    def _buyer(self):
+        return self.order or self.reservation
 
     @property
     def name(self):
-        return self.order.name if self.order else ""
+        return self._buyer.name if self._buyer else ""
 
     @property
     def email(self):
-        return self.order.email if self.order else ""
+        return self._buyer.email if self._buyer else ""
 
     @property
     def phone(self):
-        return self.order.phone if self.order else ""
+        return self._buyer.phone if self._buyer else ""
 
     @property
     def order_ref(self):
@@ -75,8 +94,11 @@ class DrawNumberRow(NamedTuple):
 
     @property
     def can_release(self):
-        """Taken, but not sold or being bought: it can be put back on sale"""
-        return self.status in (REFUNDED, UNAVAILABLE)
+        """
+        Taken, but not sold or being bought (e.g. refunded, or reserved for a
+        regular supporter who's stopped paying): it can be put back on sale
+        """
+        return self.status in (REFUNDED, UNAVAILABLE, RESERVED)
 
 
 def draw_number_rows(draw):
@@ -92,6 +114,7 @@ def draw_number_rows(draw):
     ):
         orders.setdefault(item.product_id, []).append(item.order)
     in_baskets = set(basket_items_for_variants(variant_ids).values_list("product_id", flat=True))
+    reservations = {reservation.variant_id: reservation for reservation in draw.reservations.all()}
 
     def latest(variant, statuses):
         return next(
@@ -105,6 +128,10 @@ def draw_number_rows(draw):
         awaiting = latest(variant, AWAITING_STATUSES)
         if paid:
             row = DrawNumberRow(variant.draw_number, variant.id, SOLD, paid)
+        elif variant.id in reservations:
+            row = DrawNumberRow(
+                variant.draw_number, variant.id, RESERVED, reservation=reservations[variant.id]
+            )
         elif awaiting:
             row = DrawNumberRow(variant.draw_number, variant.id, AWAITING_PAYMENT, awaiting)
         elif variant.id in in_baskets:
@@ -119,12 +146,21 @@ def draw_number_rows(draw):
     return rows
 
 
+def valid_email(email):
+    try:
+        validate_email(email)
+    except ValidationError:
+        return False
+    return True
+
+
 class DrawNumbersView(SpreadsheetExportMixin, WagtailAdminTemplateMixin, TemplateView):
     """
-    The draw's numbers and who bought them (?show=sold for just the sold
-    numbers, ?show=unsold for the rest), as a spreadsheet with ?export=xlsx or
-    csv. Posting release=<variant id> puts a taken (not sold) number back on
-    sale.
+    The draw's numbers and who bought them (?show=sold for just the numbers in
+    the draw: sold, reserved or refunded; ?show=unsold for the rest), as a
+    spreadsheet with ?export=xlsx or csv. Posting release=<variant id> puts a
+    taken (not sold) number back on sale; posting reserve (with number, and
+    supporter or name) reserves an unsold number for a regular supporter.
     """
 
     template_name = "shop/admin/draw_numbers.html"
@@ -139,7 +175,7 @@ class DrawNumbersView(SpreadsheetExportMixin, WagtailAdminTemplateMixin, Templat
         "email": "Email",
         "phone": "Phone",
         "order_ref": "Order",
-        "date": "Ordered",
+        "date": "Order date",
     }
     # (dates in CSV files as e.g. "2026-12-01 14:05"; Excel files have dates)
     custom_field_preprocess = {
@@ -192,23 +228,60 @@ class DrawNumbersView(SpreadsheetExportMixin, WagtailAdminTemplateMixin, Templat
     def post(self, request, *args, **kwargs):
         if not self.permission_policy.user_has_permission(request.user, "change"):
             raise PermissionDenied
+        if "reserve" in request.POST:
+            self.reserve(request)
+        else:
+            self.release(request)
+        # (back to the list, with its tab)
+        show = request.GET.get("show")
+        # (the page keeps its scroll position, see draw_numbers.html)
+        return redirect(f"{request.path}{f'?show={show}' if show else ''}")
+
+    def release(self, request):
         variant_id = request.POST.get("release", "")
         row = next((row for row in self.rows if str(row.variant_id) == variant_id), None)
         if row is None or not row.can_release:
             messages.error(request, "That number can't be put back on sale: it's sold or being bought.")
         else:
-            self.draw.variants.filter(pk=row.variant_id, stock__lte=0).update(stock=1)
+            self.draw.release(self.draw.variants.get(pk=row.variant_id))
             messages.success(request, f"Number {row.number} is back on sale.")
-        return redirect(request.get_full_path())
+
+    def reserve(self, request):
+        """Reserve an unsold number for a regular supporter, or a name"""
+        number = request.POST.get("number", "").strip()
+        supporter = RegularSupporter.objects.filter(pk=request.POST.get("supporter") or None).first()
+        name = request.POST.get("name", "").strip()
+        email = request.POST.get("email", "").strip()
+        phone = request.POST.get("phone", "").strip()[:40]
+        row = next((row for row in self.rows if str(row.number) == number), None)
+        if supporter is None and not name:
+            messages.error(request, "Choose a regular supporter, or give a name.")
+        elif email and not valid_email(email):
+            messages.error(request, f"'{email}' isn't an email address.")
+        elif row is None:
+            messages.error(request, f"The draw doesn't have a number {number}.")
+        elif row.status != UNSOLD:
+            messages.error(request, f"Number {row.number} can't be reserved: it's {row.status.lower()}.")
+        else:
+            self.draw.reserve(
+                self.draw.variants.get(pk=row.variant_id),
+                supporter=supporter,
+                name=name,
+                email=email,
+                phone=phone,
+            )
+            messages.success(
+                request, f"Number {row.number} reserved for {supporter.name if supporter else name}."
+            )
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         show = self.request.GET.get("show", "")
         rows = self.rows
         if show == "sold":
-            rows = [row for row in rows if row.status == SOLD]
+            rows = [row for row in rows if row.status in IN_DRAW]
         elif show == "unsold":
-            rows = [row for row in rows if row.status != SOLD]
+            rows = [row for row in rows if row.status not in IN_DRAW]
         counts = {}
         for row in self.rows:
             counts[row.status] = counts.get(row.status, 0) + 1
@@ -221,6 +294,8 @@ class DrawNumbersView(SpreadsheetExportMixin, WagtailAdminTemplateMixin, Templat
             total=len(self.rows),
             money_taken=self.draw.money_taken(),
             can_release=self.permission_policy.user_has_permission(self.request.user, "change"),
+            supporters=RegularSupporter.objects.filter(active=True),
+            reserved_money=self.draw.reserved_money(),
         )
         return context
 

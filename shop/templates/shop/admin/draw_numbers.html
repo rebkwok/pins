@@ -6,15 +6,14 @@
 {% block main_content %}
     <div class="draw-numbers">
         <p class="draw-numbers__totals">
-            <strong>{{ sold }} of {{ total }} sold</strong> ({{ money_taken|gbp }} taken).
+            <strong>{{ sold }} of {{ total }} sold</strong> ({{ money_taken|gbp }} taken{% if reserved_money %}, and {{ reserved_money|gbp }} for reserved numbers{% endif %}).
             {% for status, count in counts.items %}{% if status != "Sold" %}{{ status }}: {{ count }}. {% endif %}{% endfor %}
         </p>
         <div class="draw-numbers__intro">
             <p class="help">
-                Each number, with its buyer if it's been ordered. Only <strong>Sold</strong>
-                numbers (in paid orders) are in the draw. Numbers in a basket or awaiting
-                payment may be sold or come back on sale.
-                {% if can_release %}A refunded number stays taken until you put it back on sale.{% endif %}
+                <strong>Sold</strong> (from paid orders) and <strong>Reserved</strong> (regular
+                supporters, paid offline) numbers are in the draw. <strong>Refunded</strong>
+                numbers are too, until you put them back on sale.
             </p>
             <div class="draw-numbers__downloads">
                 <a href="?export=xlsx" class="button button-secondary button--icon">{% icon name="download" wrapped=1 %}Download (Excel)</a>
@@ -22,10 +21,11 @@
             </div>
         </div>
 
+
         <nav class="draw-numbers__tabs" aria-label="Numbers">
             <a href="?"{% if not show %} aria-current="page"{% endif %}>All</a>
-            <a href="?show=sold"{% if show == "sold" %} aria-current="page"{% endif %}>Sold</a>
-            <a href="?show=unsold"{% if show == "unsold" %} aria-current="page"{% endif %}>Not sold</a>
+            <a href="?show=sold"{% if show == "sold" %} aria-current="page"{% endif %}>In the draw</a>
+            <a href="?show=unsold"{% if show == "unsold" %} aria-current="page"{% endif %}>Not in the draw</a>
         </nav>
 
         {% if rows %}
@@ -38,27 +38,51 @@
                         <th>Email</th>
                         <th>Phone</th>
                         <th>Order</th>
-                        <th>Ordered</th>
+                        <th>Order date</th>
                         {% if can_release %}<th><span class="w-sr-only">Actions</span></th>{% endif %}
                     </tr>
                 </thead>
                 <tbody>
                     {% for row in rows %}
-                        <tr class="draw-numbers__row--{{ row.status|slugify }}">
-                            <td><strong>{{ row.number }}</strong></td>
-                            <td>{{ row.status }}</td>
-                            <td>{{ row.name }}</td>
-                            <td>{% if row.email %}<a href="mailto:{{ row.email }}">{{ row.email }}</a>{% endif %}</td>
-                            <td>{% if row.phone %}<a href="tel:{{ row.phone }}">{{ row.phone }}</a>{% endif %}</td>
-                            <td>{% if row.order %}<a href="{% url 'shop_orders:edit' row.order.pk %}">{{ row.order_ref }}</a>{% endif %}</td>
-                            <td>{{ row.date|date:"j M Y, H:i" }}</td>
+                        <tr id="number-{{ row.number }}" class="draw-numbers__row--{{ row.status|slugify }}">
+                            {# (on phones each row is a card: data-label labels its values, and empty cells are hidden) #}
+                            <td class="draw-numbers__number"><strong>{{ row.number }}</strong></td>
+                            {# (the numbers in the draw stand out) #}
+                            <td class="draw-numbers__status">{% if row.status == 'Sold' or row.status == 'Reserved' %}<span class="draw-numbers__in-draw">{{ row.status }}</span>{% elif row.status == 'Refunded' %}<span class="draw-numbers__in-draw draw-numbers__in-draw--refunded">{{ row.status }}</span>{% else %}{{ row.status }}{% endif %}</td>
+                            <td data-label="Name"{% if not row.name %} class="draw-numbers__empty"{% endif %}>{{ row.name }}</td>
+                            <td data-label="Email"{% if not row.email %} class="draw-numbers__empty"{% endif %}>{% if row.email %}<a href="mailto:{{ row.email }}">{{ row.email }}</a>{% endif %}</td>
+                            <td data-label="Phone"{% if not row.phone %} class="draw-numbers__empty"{% endif %}>{% if row.phone %}<a href="tel:{{ row.phone }}">{{ row.phone }}</a>{% endif %}</td>
+                            <td data-label="Order"{% if not row.order %} class="draw-numbers__empty"{% endif %}>{% if row.order %}<a href="{% url 'shop_orders:edit' row.order.pk %}">{{ row.order_ref }}</a>{% endif %}</td>
+                            <td data-label="Order date"{% if not row.date %} class="draw-numbers__empty"{% endif %}>{{ row.date|date:"j M Y, H:i" }}</td>
                             {% if can_release %}
-                                <td>
+                                <td class="draw-numbers__actions{% if not row.can_release and row.status != 'Unsold' %} draw-numbers__empty{% endif %}">
                                     {% if row.can_release %}
                                         <form method="post">
                                             {% csrf_token %}
                                             <button type="submit" name="release" value="{{ row.variant_id }}" class="button button-small button-secondary">Put back on sale</button>
                                         </form>
+                                    {% elif row.status == "Unsold" %}
+                                        {# Reserve it for a regular supporter, or a name: the form opens in the row #}
+                                        <details class="draw-numbers__reserve">
+                                            {# (a link that opens the form, with an arrow that flips when it's open: the form's button reserves it) #}
+                                            <summary class="draw-numbers__reserve-link">Reserve{% icon name="arrow-down" classname="draw-numbers__reserve-arrow" %}</summary>
+                                            <form method="post">
+                                                {% csrf_token %}
+                                                <input type="hidden" name="number" value="{{ row.number }}">
+                                                <label class="w-sr-only" for="reserve-supporter-{{ row.number }}">Regular supporter</label>
+                                                <select name="supporter" id="reserve-supporter-{{ row.number }}">
+                                                    <option value="">Regular supporter…</option>
+                                                    {% for supporter in supporters %}<option value="{{ supporter.pk }}">{{ supporter.name }}</option>{% endfor %}
+                                                </select>
+                                                <label class="w-sr-only" for="reserve-name-{{ row.number }}">or a name</label>
+                                                <input type="text" name="name" id="reserve-name-{{ row.number }}" placeholder="or a name">
+                                                <label class="w-sr-only" for="reserve-email-{{ row.number }}">Email (optional)</label>
+                                                <input type="email" name="email" id="reserve-email-{{ row.number }}" placeholder="Email (optional)">
+                                                <label class="w-sr-only" for="reserve-phone-{{ row.number }}">Phone (optional)</label>
+                                                <input type="tel" name="phone" id="reserve-phone-{{ row.number }}" placeholder="Phone (optional)" maxlength="40">
+                                                <button type="submit" name="reserve" value="1" class="button button-small">Reserve {{ row.number }}</button>
+                                            </form>
+                                        </details>
                                     {% endif %}
                                 </td>
                             {% endif %}
@@ -77,11 +101,76 @@
         .draw-numbers__intro .help { margin: 0; max-width: 40rem; }
         .draw-numbers__downloads { display: flex; flex-wrap: wrap; gap: 0.5rem; }
         .draw-numbers__downloads .button .icon-wrapper { margin-inline-end: 0.5rem; }
+        .draw-numbers__reserve summary { list-style: none; cursor: pointer; }
+        .draw-numbers__reserve-link { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--w-color-text-link-default); text-decoration: underline; }
+        .draw-numbers__reserve-arrow { width: 0.875rem; height: 0.875rem; transition: transform 0.15s; }
+        .draw-numbers__reserve[open] .draw-numbers__reserve-arrow { transform: rotate(180deg); }
+        .draw-numbers__reserve-link:hover { color: var(--w-color-text-link-hover); }
+        .draw-numbers__reserve summary::-webkit-details-marker { display: none; }
+        .draw-numbers__reserve[open] summary { margin-bottom: 0.5rem; }
+        .draw-numbers__reserve form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+        /* (as small as the buttons, and the same width) */
+        .draw-numbers .draw-numbers__reserve select,
+        .draw-numbers .draw-numbers__reserve input[type="text"],
+        .draw-numbers .draw-numbers__reserve input[type="email"],
+        .draw-numbers .draw-numbers__reserve input[type="tel"] {
+            box-sizing: border-box;
+            width: 12rem;
+            height: 1.75rem;
+            min-height: 0;
+            padding-block: 0;
+            padding-inline-start: 0.625rem;
+            font-size: 0.875rem;
+            line-height: normal;
+        }
+        /* (Wagtail's arrow, two triangles, centred in the smaller drop-down) */
+        .draw-numbers .draw-numbers__reserve select {
+            background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%;
+            background-size: 5px 5px, 5px 5px;
+            padding-inline-end: 1.75rem;
+        }
         .draw-numbers__tabs { display: flex; gap: 1.5rem; border-bottom: 1px solid var(--w-color-border-furniture); margin-bottom: 1rem; }
         .draw-numbers__tabs a { padding: 0.5rem 0; text-decoration: none; color: var(--w-color-text-label); border-bottom: 3px solid transparent; }
         .draw-numbers__tabs a[aria-current="page"] { border-bottom-color: currentcolor; font-weight: 600; }
         .draw-numbers__table td { vertical-align: middle; }
         .draw-numbers__table form { margin: 0; }
         .draw-numbers__row--unsold td, .draw-numbers__row--not-live td { color: var(--w-color-text-meta); }
+        /* (a green badge, not just green text, which would look like a link) */
+        .draw-numbers__in-draw { display: inline-block; padding: 0.125rem 0.5rem; border-radius: 1rem; background: var(--w-color-positive-50); color: var(--w-color-positive-100); font-weight: 700; }
+        /* (refunded: still in the draw, but amber, as it may need putting back on sale) */
+        .draw-numbers__in-draw--refunded { background: var(--w-color-warning-50); color: #5c3b00; }
+        /* Phones: each row a card (the table is too wide for the screen, and
+           Wagtail hides what's wider): "3 Sold" first, then the labelled
+           values it has, then its action */
+        @media (max-width: 50em) {
+            .draw-numbers__table thead { display: none; }
+            .draw-numbers__table, .draw-numbers__table tbody { display: block; }
+            .draw-numbers__table tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.75rem; padding: 0.75rem 0; border-bottom: 1px dashed var(--w-color-border-furniture); }
+            .draw-numbers__table td { display: block; padding: 0; border: 0; }
+            .draw-numbers__table td[data-label] { flex-basis: 100%; }
+            .draw-numbers__table td[data-label]::before { content: attr(data-label) ": "; color: var(--w-color-text-meta); }
+            .draw-numbers__table td.draw-numbers__empty { display: none; }
+            .draw-numbers__table .draw-numbers__actions { flex-basis: 100%; }
+            .draw-numbers__table .draw-numbers__number { min-width: 2.5rem; }
+        }
     </style>
+    <script>
+        // Putting a number back on sale or reserving one reloads the page: keep
+        // its scroll position
+        (function () {
+            const key = "draw-numbers-scroll:" + location.pathname;
+            // (Wagtail's admin scrolls its main content, not the window)
+            const scroller = document.querySelector("main.content-wrapper") || document.scrollingElement;
+            const saved = sessionStorage.getItem(key);
+            if (saved !== null) {
+                sessionStorage.removeItem(key);
+                scroller.scrollTop = Number(saved);
+            }
+            document.querySelectorAll(".draw-numbers__table form").forEach(function (form) {
+                form.addEventListener("submit", function () {
+                    sessionStorage.setItem(key, String(scroller.scrollTop));
+                });
+            });
+        })();
+    </script>
 {% endblock %}

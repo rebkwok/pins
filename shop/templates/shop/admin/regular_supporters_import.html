@@ -1,0 +1,62 @@
+{% extends "wagtailadmin/generic/base.html" %}
+{% load wagtailadmin_tags %}
+
+{# Import regular supporters from a CSV file (admin_regulars.RegularSupportersImportView): upload, then confirm what would change #}
+
+{% block main_content %}
+    <div class="regulars-import">
+        {% if preview %}
+            <h2 class="w-h3">What the import would do</h2>
+            {% if problems %}
+                <div class="help-block help-critical">
+                    <p>The file can't be imported:</p>
+                    <ul>{% for problem in problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+                </div>
+            {% endif %}
+            <table class="listing">
+                <thead>
+                    <tr><th>Supporter</th><th>Numbers</th><th>Email</th><th>Phone</th><th>Change</th></tr>
+                </thead>
+                <tbody>
+                    {% for row in preview %}
+                        <tr>
+                            <td>{{ row.name }}</td>
+                            <td>{{ row.numbers }}{% if row.action == "Updated" and row.supporter.numbers != row.numbers %} <small>(was {{ row.supporter.numbers }})</small>{% endif %}</td>
+                            <td>{{ row.email }}</td>
+                            <td>{{ row.phone }}</td>
+                            <td><strong>{{ row.action }}</strong></td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            <form method="post" class="regulars-import__confirm">
+                {% csrf_token %}
+                {# (the file's contents, kept as they are) #}
+                <textarea name="text" hidden>{{ form.initial.text }}</textarea>
+                <input type="hidden" name="mode" value="{{ form.initial.mode }}">
+                {% if not problems %}
+                    <button type="submit" name="confirm" value="1" class="button">Import</button>
+                {% endif %}
+                <a href="{% url 'shop_regular_supporters_import' %}" class="button button-secondary">Choose another file</a>
+            </form>
+            <p class="help">Changes to regular supporters only affect draws whose numbers are created afterwards.</p>
+        {% else %}
+            <form method="post" enctype="multipart/form-data">
+                {% csrf_token %}
+                {% if form.non_field_errors %}
+                    <div class="help-block help-critical">
+                        <ul>{% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}</ul>
+                    </div>
+                {% endif %}
+                {% for field in form.visible_fields %}
+                    {% formattedfield field %}
+                {% endfor %}
+                <button type="submit" class="button">Check the file</button>
+            </form>
+        {% endif %}
+    </div>
+    <style>
+        .regulars-import { margin-top: 1.5rem; max-width: 60rem; }
+        .regulars-import__confirm { display: flex; gap: 1rem; margin: 1.5rem 0 1rem; }
+    </style>
+{% endblock %}

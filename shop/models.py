@@ -4,6 +4,7 @@ from typing import NamedTuple
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 import logging
+import re
 import secrets
 from django import forms
 from django.conf import settings
@@ -1708,6 +1709,11 @@ class Product(ClusterableModel):
         verbose_name="Closes",
         help_text="For a draw: when its sales close.",
     )
+    include_regulars = models.BooleanField(
+        default=True,
+        verbose_name="Reserve regular supporters' numbers",
+        help_text="For a draw: automatically reserve numbers for regular supporters",
+    )
 
     panels = [
         MultiFieldPanel(
@@ -2399,7 +2405,11 @@ class DrawAdminForm(WagtailAdminModelForm):
                 self.cleaned_data["numbers_from"], self.cleaned_data["numbers_to"]
             )
             if added:
-                draw.admin_messages = [f"{added} number{pluralize(added)} added to the draw."]
+                draw.admin_messages = [
+                    f"{len(added)} number{pluralize(len(added))} added to the draw."
+                ]
+                if draw.include_regulars:
+                    draw.admin_messages += draw.reserve_regulars(added)
         return draw
 
 
@@ -2472,6 +2482,7 @@ class Draw(Product):
                         "can be added later (e.g. 101 to 150), but not removed."
                     )
                 ),
+                FieldPanel("include_regulars"),
                 FieldPanel(
                     "sales_close",
                     help_text=(
@@ -2518,7 +2529,7 @@ class Draw(Product):
     def add_numbers(self, first, last):
         """
         Create the numbers from first to last that the draw doesn't have yet;
-        returns how many were added
+        returns the new numbers (variants)
         """
         existing = set(self.variants.values_list("draw_number", flat=True))
         new = [
@@ -2533,7 +2544,56 @@ class Draw(Product):
             if number not in existing
         ]
         ProductVariant.objects.bulk_create(new)
-        return len(new)
+        return list(self.variants.filter(draw_number__in=[variant.draw_number for variant in new]))
+
+    def reserve_regulars(self, variants):
+        """
+        Reserve the active regular supporters' numbers that are among these
+        (new) numbers: returns messages for the admin, e.g. the numbers that
+        aren't in the draw
+        """
+        by_number = {variant.draw_number: variant for variant in variants}
+        all_numbers = set(self.variants.values_list("draw_number", flat=True))
+        reserved, missing = 0, []
+        for supporter in RegularSupporter.objects.filter(active=True):
+            for number in supporter.number_list():
+                if number in by_number:
+                    self.reserve(by_number[number], supporter=supporter)
+                    reserved += 1
+                elif number not in all_numbers:
+                    missing.append(f"{supporter.name}: {number}")
+        messages = []
+        if reserved:
+            messages.append(
+                f"{reserved} number{pluralize(reserved)} reserved for regular supporters."
+            )
+        if missing:
+            messages.append(
+                "Not reserved, as the draw doesn't have these numbers: " + "; ".join(missing) + "."
+            )
+        return messages
+
+    def reserve(self, variant, supporter=None, name="", email="", phone=""):
+        """
+        Reserve the number (variant) for a regular supporter (or a name), with
+        their email and phone (or the supporter's)
+        """
+        with transaction.atomic():
+            DrawReservation.objects.create(
+                draw=self,
+                variant=variant,
+                supporter=supporter,
+                name=supporter.name if supporter else name,
+                email=email or (supporter.email if supporter else ""),
+                phone=phone or (supporter.phone if supporter else ""),
+            )
+            ProductVariant.objects.filter(pk=variant.pk).update(stock=0)
+
+    def release(self, variant):
+        """Put a taken (not sold) number back on sale, ending any reservation"""
+        with transaction.atomic():
+            DrawReservation.objects.filter(variant=variant).delete()
+            ProductVariant.objects.filter(pk=variant.pk, stock__lte=0).update(stock=1)
 
     # For the admin list
 
@@ -2543,11 +2603,13 @@ class Draw(Product):
         )
 
     def numbers_summary(self):
-        """e.g. "37 sold, 61 left (of 100)" """
+        """e.g. "37 sold, 5 reserved, 58 left (of 100)" """
         total = self.variants.count()
         sold = self._paid_items().values("product_id").distinct().count()
+        reserved = self.reservations.count()
         left = self.variants.filter(live=True, stock__gt=0).count()
-        return f"{sold} sold, {left} left (of {total})"
+        reserved_text = f"{reserved} reserved, " if reserved else ""
+        return f"{sold} sold, {reserved_text}{left} left (of {total})"
 
     def numbers_url(self):
         """The admin page of the draw's numbers and buyers"""
@@ -2563,8 +2625,18 @@ class Draw(Product):
         """The money taken for numbers in paid orders"""
         return self._paid_items().aggregate(total=models.Sum("total"))["total"] or Decimal(0)
 
+    def reserved_money(self):
+        """
+        What's paid (offline) for the draw's reserved numbers (regular
+        supporters', or reserved by hand)
+        """
+        return self.price * self.reservations.count()
+
     def money_display(self):
-        return f"£{self.money_taken():,.2f}"
+        """The money taken online, and for reserved numbers (paid offline)"""
+        reserved = self.reserved_money()
+        reserved_text = f" (+ £{reserved:,.2f} reserved)" if reserved else ""
+        return f"£{self.money_taken():,.2f}{reserved_text}"
 
     money_display.short_description = "Taken"
 
@@ -2607,8 +2679,12 @@ class Draw(Product):
         return self.variants.filter(live=True, stock__gt=0).count()
 
     def prize_so_far(self):
-        """Half the money taken (the other half is for the dogs)"""
-        return (self.money_taken() / 2).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+        """
+        Half the money taken, online and for reserved numbers (the other half
+        is for the dogs)
+        """
+        total = self.money_taken() + self.reserved_money()
+        return (total / 2).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
 
     def grid(self, basket_variant_ids, range_index=0, show_taken=True):
         """
@@ -2651,6 +2727,123 @@ class Draw(Product):
         return self.variants.filter(live=True, draw_number__lt=variant.draw_number).count() // (
             DRAW_RANGE_SIZE
         )
+
+
+def parse_numbers(text):
+    """
+    The numbers in text, e.g. "7, 23, 42" (separated by commas or spaces):
+    whole numbers from 1, without repeats. Raises ValidationError.
+    """
+    parts = [part for part in re.split(r"[\s,;]+", text.strip()) if part]
+    if not parts:
+        raise ValidationError("Give at least one number.")
+    numbers = []
+    for part in parts:
+        if not part.isdigit() or int(part) < 1:
+            raise ValidationError(f"'{part}' isn't a number (whole numbers from 1).")
+        if int(part) in numbers:
+            raise ValidationError(f"{int(part)} is given twice.")
+        numbers.append(int(part))
+    return numbers
+
+
+def format_numbers(numbers):
+    return ", ".join(str(number) for number in numbers)
+
+
+class RegularSupporter(models.Model):
+    """
+    A supporter who pays (offline, e.g. by bank transfer) for the same numbers
+    in every draw: their numbers are reserved in new draws (see
+    Draw.reserve_regulars)
+    """
+
+    name = models.CharField(max_length=255)
+    numbers = models.CharField(
+        max_length=255,
+        help_text="The numbers they have in every draw, e.g. 7, 23, 42.",
+    )
+    email = models.EmailField(blank=True, help_text="Optional: to tell them if they win.")
+    phone = models.CharField(max_length=40, blank=True, help_text="Optional.")
+    notes = models.TextField(blank=True)
+    active = models.BooleanField(
+        default=True,
+        help_text="Their numbers are reserved in new draws. Untick if they stop.",
+    )
+
+    panels = [
+        FieldPanel("name"),
+        FieldPanel("numbers"),
+        FieldPanel("email"),
+        FieldPanel("phone"),
+        FieldPanel("notes"),
+        FieldPanel("active"),
+    ]
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "regular supporter"
+
+    def __str__(self):
+        return self.name
+
+    def number_list(self):
+        try:
+            return parse_numbers(self.numbers)
+        except ValidationError:
+            return []
+
+    def clean(self):
+        try:
+            numbers = parse_numbers(self.numbers)
+        except ValidationError as error:
+            raise ValidationError({"numbers": error.messages})
+        self.numbers = format_numbers(numbers)
+        if self.active:
+            clashes = numbers_clashes(numbers, RegularSupporter.objects.exclude(pk=self.pk))
+            if clashes:
+                raise ValidationError({"numbers": clashes})
+
+    def numbers_display(self):
+        return self.numbers
+
+    numbers_display.short_description = "Numbers"
+
+
+def numbers_clashes(numbers, supporters):
+    """Messages for the numbers that active supporters (of these) already have"""
+    messages = []
+    for supporter in supporters.filter(active=True):
+        shared = sorted(set(numbers) & set(supporter.number_list()))
+        if shared:
+            messages.append(
+                f"{supporter.name} already has {_they(len(shared), 'number', 'numbers')} "
+                f"{format_numbers(shared)}."
+            )
+    return messages
+
+
+class DrawReservation(models.Model):
+    """
+    A number in a draw reserved for a regular supporter (who pays offline): it
+    isn't on sale, and it's in the draw. The supporter's details are copied, so
+    they're kept if the supporter is changed or deleted.
+    """
+
+    draw = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="reservations")
+    variant = models.OneToOneField(
+        ProductVariant, on_delete=models.CASCADE, related_name="reservation"
+    )
+    supporter = models.ForeignKey(
+        RegularSupporter, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    name = models.CharField(max_length=255)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=40, blank=True)
+    date_created = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.variant} for {self.name}"
 
 
 # The order the shop shows its products in

@@ -101,7 +101,7 @@ def test_draws_category_title_taken():
 
 def test_add_numbers(draw):
     # only the numbers it doesn't have
-    assert draw.add_numbers(90, 120) == 20
+    assert [variant.draw_number for variant in draw.add_numbers(90, 120)] == list(range(101, 121))
     assert numbers(draw) == list(range(1, 121))
     assert draw.number_range() == (1, 120)
 
@@ -189,6 +189,7 @@ def draw_form_data(**fields):
         "live": "on",
         "numbers_from": "1",
         "numbers_to": "100",
+        "include_regulars": "on",
         "sales_close": "",
         **fields,
     }
@@ -432,8 +433,10 @@ def test_numbers_page(admin_client, numbers_draw):
     assert len(rows) == 100
     assert rows[0].name == "Cat"
     assert rows[0].phone == "07700 900123"
-    assert [row.number for row in admin_client.get(numbers_url(draw, show="sold")).context["rows"]] == [1, 2, 4]
-    assert len(admin_client.get(numbers_url(draw, show="unsold")).context["rows"]) == 97
+    # in the draw: sold, and refunded (3), until it's put back on sale
+    assert [row.number for row in admin_client.get(numbers_url(draw, show="sold")).context["rows"]] == [1, 2, 3, 4]
+    assert len(admin_client.get(numbers_url(draw, show="unsold")).context["rows"]) == 96
+    assert '<span class="draw-numbers__in-draw draw-numbers__in-draw--refunded">Refunded</span>' in content
 
 
 def test_numbers_links(admin_client, numbers_draw):
@@ -453,6 +456,7 @@ def test_release_number(admin_client, numbers_draw):
     draw, _ = numbers_draw
     refunded = draw.variants.get(draw_number=3)
     resp = admin_client.post(numbers_url(draw, show="unsold"), {"release": str(refunded.pk)}, follow=True)
+    # (back to the tab)
     assert resp.redirect_chain[-1][0] == numbers_url(draw, show="unsold")
     refunded.refresh_from_db()
     assert refunded.stock == 1
@@ -479,7 +483,7 @@ def test_numbers_download(admin_client, numbers_draw, export):
     assert draw.slug in resp["Content-Disposition"]
     if export == "csv":
         lines = b"".join(resp.streaming_content).decode().splitlines()
-        assert lines[0] == "Number,Status,Name,Email,Phone,Order,Ordered"
+        assert lines[0] == "Number,Status,Name,Email,Phone,Order,Order date"
         assert lines[1].startswith("1,Sold,Cat,c@test.com,07700 900123,")
         assert lines[9] == "9,Unsold,,,,,"
 

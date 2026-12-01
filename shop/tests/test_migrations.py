@@ -186,3 +186,20 @@ def test_shop_manager_view_draws_migration(migrations):
 
     apps = migrations([("shop", "0009_draws")])
     assert "shop.view_draw" not in permissions(apps.get_model("auth", "Group").objects.get(name="Shop manager"))
+
+
+@pytest.mark.django_db(transaction=True)
+def test_regular_supporter_permissions_migration(migrations):
+    supporter_permissions = {
+        f"shop.{action}_regularsupporter" for action in ["add", "change", "delete", "view"]
+    }
+    apps = migrations([("shop", "0010_shop_manager_view_draws")])
+    # (other transactional tests may have flushed the group)
+    group, _ = apps.get_model("auth", "Group").objects.get_or_create(name="Shop admins")
+    assert not permissions(group) & supporter_permissions
+
+    apps = migrations([("shop", "0011_regular_supporters")])
+    assert supporter_permissions <= permissions(apps.get_model("auth", "Group").objects.get(name="Shop admins"))
+
+    apps = migrations([("shop", "0010_shop_manager_view_draws")])
+    assert not permissions(apps.get_model("auth", "Group").objects.get(name="Shop admins")) & supporter_permissions

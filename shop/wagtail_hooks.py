@@ -6,6 +6,7 @@ from django.template.defaultfilters import pluralize
 from django.templatetags.static import static
 from django.urls import path, reverse
 from django.utils import timezone
+from django.utils.functional import cached_property
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from wagtail import hooks
@@ -15,6 +16,7 @@ from wagtail.admin.menu import MenuItem
 from wagtail.admin.viewsets.base import ViewSet
 from wagtail.admin.panels import FieldPanel
 from wagtail.admin.ui.tables import BooleanColumn
+from wagtail.admin.widgets.button import HeaderButton
 from wagtail.log_actions import log
 from wagtail.models import Collection, GroupCollectionPermission
 from wagtail.snippets.models import register_snippet
@@ -30,6 +32,7 @@ from common.admin_menu import PermissionMenuItem
 
 from .admin_dispatch import DispatchViewSet
 from .admin_draws import DrawActivityViewSet, DrawNumbersView, can_change_draws
+from .admin_regulars import RegularSupportersImportView
 from .admin_orders import OrderPermissionPolicy, OrderViewSet
 from .admin_views import (
     SHOP_ADMIN_MENU_LABEL,
@@ -48,6 +51,7 @@ from .models import (
     NO_NOTIFY_ADDRESSES_WARNING,
     DiscountCode,
     Draw,
+    RegularSupporter,
     Offer,
     Order,
     ShopSettings,
@@ -361,6 +365,37 @@ class DrawViewSet(ShopViewSet):
         ]
 
 
+class RegularSupporterIndexView(SnippetIndexView):
+    @cached_property
+    def header_buttons(self):
+        buttons = super().header_buttons
+        if self.permission_policy.user_has_permission(self.request.user, "add"):
+            buttons.append(
+                HeaderButton(
+                    "Import from CSV",
+                    url=reverse("shop_regular_supporters_import"),
+                    icon_name="upload",
+                )
+            )
+        return buttons
+
+
+class RegularSupporterViewSet(ShopViewSet):
+    """
+    Shop admin > Regular supporters: supporters who pay offline for the same
+    numbers in every draw (reserved when a draw's numbers are created)
+    """
+
+    model = RegularSupporter
+    shop_menu_label = SHOP_ADMIN_MENU_LABEL
+    icon = "user"
+    menu_label = "Regular supporters"
+    list_display = ("name", "numbers_display", "email", "phone", BooleanColumn("active"))
+    list_filter = ("active",)
+    search_fields = ("name", "numbers", "email")
+    index_view_class = RegularSupporterIndexView
+
+
 class DiscountCodeViewSet(ShopViewSet):
     model = DiscountCode
     shop_menu_label = SHOP_ADMIN_MENU_LABEL
@@ -487,6 +522,11 @@ def warn_about_no_notify_addresses(request, panels):
 def register_category_products_reorder_url():
     return [
         path(
+            "shop/regular-supporters/import/",
+            RegularSupportersImportView.as_view(),
+            name="shop_regular_supporters_import",
+        ),
+        path(
             "shop/categories/<int:category_pk>/products/reorder/<int:pk>/",
             CategoryProductsReorderView.as_view(),
             name="shop_category_products_reorder",
@@ -579,6 +619,7 @@ class ShopAdminGroup(SnippetViewSetGroup):
         OfferViewSet,
         DiscountCodeViewSet,
         DrawViewSet,
+        RegularSupporterViewSet,
         ShippingRateViewSet,
         ShopFAQViewSet,
         ShopSettingsViewSet,
