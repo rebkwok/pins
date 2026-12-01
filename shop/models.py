@@ -2663,6 +2663,16 @@ class OfferPart(Orderable):
             return self.variant.current_price
         return self.product.price_summary.price
 
+    def url(self):
+        """
+        The item's product page; for one variant, with it chosen (so customers
+        add the variant the offer needs)
+        """
+        url = self.product.get_absolute_url()
+        if self.variant_id is not None:
+            url += f"?variant={self.variant_id}"
+        return url
+
     def in_basket(self, basket_variants):
         """
         Whether the visitor's basket has any of the item (basket_variants: see

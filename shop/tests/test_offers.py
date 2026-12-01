@@ -483,6 +483,10 @@ def test_shop_page_offers(shop_url, calendar_offer, tshirt_offer, calendar):
     assert "(unavailable)" not in content
     # each item, linking to its product's page (with a photo, or the logo)
     assert f'<a href="{calendar.product.get_absolute_url()}" class="shop-offer__item">' in content
+    # (an item that's one variant: with the variant chosen on the product's page)
+    assert (
+        f'<a href="{calendar_offer.parts.get(variant__isnull=False).url()}" class="shop-offer__item">'
+    ) in content
     assert "<span>1 x Christmas cards - Pack of 8</span>" in content
     assert 'class="shop-offer__no-photo"' in content
     # what the items usually cost (at their cheapest): £15 + £5.25
@@ -503,7 +507,7 @@ def test_shop_page_offer_item_sold_out(shop_url, calendar_offer, calendar, cards
     ) in content
     assert f'<a href="{calendar.product.get_absolute_url()}" class="shop-offer__item">' in content
     assert (
-        f'<a href="{cards[1].product.get_absolute_url()}" '
+        f'<a href="{cards[1].product.get_absolute_url()}?variant={cards[1].id}" '
         'class="shop-offer__item shop-offer__item--sold-out">'
     ) in content
     assert content.count('<span class="shop-offer__sold-out" aria-hidden="true">Sold out</span>') == 1
@@ -772,7 +776,8 @@ NUDGE = "Add 1 x <a href=\"{}\">Christmas cards - Pack of 8</a>\n            to 
 
 
 def nudge(cards):
-    return NUDGE.format(cards[0].product.get_absolute_url())
+    # (linking to the pack of 8, chosen on the product's page)
+    return NUDGE.format(f"{cards[1].product.get_absolute_url()}?variant={cards[1].id}")
 
 
 def test_basket_page_offer_row(nudge_client, cards):
@@ -795,7 +800,7 @@ def test_nudge_two_missing_items(client, shop_url, calendar, cards):
     content = html.unescape(client.get(reverse("shop:basket")).content.decode())
     assert (
         # (items limited to a variant first)
-        f'Add 1 x <a href="{cards[0].product.get_absolute_url()}">Christmas cards - Single</a> and '
+        f'Add 1 x <a href="{cards[0].product.get_absolute_url()}?variant={cards[0].id}">Christmas cards - Single</a> and '
         f'2 x <a href="{calendar.product.get_absolute_url()}">Calendar</a>'
         f"\n            to get {offer.name}"
     ) in content

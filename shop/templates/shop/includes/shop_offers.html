@@ -16,7 +16,7 @@
                     {% for part in offer.parts.all %}
                         {% offer_part_sold_out part as sold_out %}
                         <li>
-                            <a href="{{ part.product.get_absolute_url }}" class="shop-offer__item{% if sold_out %} shop-offer__item--sold-out{% endif %}">
+                            <a href="{{ part.url }}" class="shop-offer__item{% if sold_out %} shop-offer__item--sold-out{% endif %}">
                                 <span class="shop-offer__thumb">
                                     {% with image=part.image %}
                                         {% if image %}

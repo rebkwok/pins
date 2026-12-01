@@ -22,7 +22,7 @@ page, what to add to get an offer (offer_nudges).
 {% if not is_checkout %}
     {% for nudge in offer_nudges %}
         <p class="basket-offer-nudge">
-            Add {% for item in nudge.missing %}{% if not forloop.first %} and {% endif %}{{ item.count }} x <a href="{{ item.part.product.get_absolute_url }}">{{ item.part.name }}</a>{% endfor %}
+            Add {% for item in nudge.missing %}{% if not forloop.first %} and {% endif %}{{ item.count }} x <a href="{{ item.part.url }}">{{ item.part.name }}</a>{% endfor %}
             to get {{ nudge.offer.name }}
         </p>
     {% endfor %}

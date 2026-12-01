@@ -1,19 +1,19 @@
 {% load wagtailimages_tags static %}
-{# The product's images, on its own page; each links to a large copy (a rendition: on S3, only renditions are public, not the original files) #}
+{# The product's images, on its own page; each links to a large copy (a rendition: on S3, only renditions are public, not the original files). Starts at carousel_image_id's image, if given (a chosen variant's), else the first. #}
 {% with images=product.images %}
     {% if images %}
         <div id="shop-carousel-{{ product.id }}" class="carousel slide shop-carousel shop-carousel--detail"{% if images|length > 1 %} data-bs-ride="carousel"{% endif %}>
             {% if images|length > 1 %}
                 <div class="carousel-indicators">
                     {% for im in images %}
-                        <button type="button" data-bs-target="#shop-carousel-{{ product.id }}" data-bs-slide-to="{{ forloop.counter0 }}" aria-label="Image {{ forloop.counter }}"{% if forloop.first %} class="active" aria-current="true"{% endif %}></button>
+                        <button type="button" data-bs-target="#shop-carousel-{{ product.id }}" data-bs-slide-to="{{ forloop.counter0 }}" aria-label="Image {{ forloop.counter }}"{% if im.image.id == carousel_image_id or not carousel_image_id and forloop.first %} class="active" aria-current="true"{% endif %}></button>
                     {% endfor %}
                 </div>
             {% endif %}
             <div class="carousel-inner">
                 {% for item in images %}
                     {# (data-image-id: so choosing an option with its own image shows it, see variant_images.js) #}
-                    <div class="carousel-item{% if forloop.first %} active{% endif %}" data-image-id="{{ item.image.id }}">
+                    <div class="carousel-item{% if item.image.id == carousel_image_id or not carousel_image_id and forloop.first %} active{% endif %}" data-image-id="{{ item.image.id }}">
                         {% image item.image max-1600x1600 as large %}
                         <a href="{{ large.url }}">
                             {% image item.image fill-600x600-c100 loading="lazy" class="d-block w-100" alt=item.alt %}

@@ -234,7 +234,19 @@ class ProductDetailView(DetailView):
         context_data = super().get_context_data(**kwargs)
         context_data["detail_page"] = True
         context_data["offers"] = Offer.offers_for(self.object, basket_variants(self.request))
+        # A variant to start with (e.g. from an offer's link, ?variant=<id>): chosen
+        # in the options (if it has stock), with its image shown first
+        variant = self._requested_variant()
+        if variant is not None:
+            context_data["selected_variant_id"] = _selectable_id(variant)
+            context_data["carousel_image_id"] = variant.image_id
         return context_data
+
+    def _requested_variant(self):
+        variant_id = self.request.GET.get("variant", "")
+        if not variant_id.isdigit():
+            return None
+        return self.object.live_variants.filter(pk=variant_id).first()
 
 
 @require_GET

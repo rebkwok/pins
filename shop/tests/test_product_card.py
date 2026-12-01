@@ -197,6 +197,47 @@ def test_product_page_image_ids(client, shop_pages):
     assert "/static/shop/js/variant_images.js" in content
 
 
+def test_product_page_chosen_variant(client, shop_pages):
+    # e.g. from an offer's link: the variant is chosen, and its image shown first
+    product = shop_pages[0]
+    add_images(product, 3)
+    variant = product.variants.exclude(image=None).last()
+    url = reverse("shop:product_detail", args=(product.slug,))
+    resp = client.get(f"{url}?variant={variant.id}")
+    assert resp.context["selected_variant_id"] == variant.id
+    content = " ".join(resp.content.decode().split())
+    assert f'<option value="{variant.id}"' in content
+    assert re.search(rf'<option value="{variant.id}"[^>]* selected>', content)
+    assert f'<div class="carousel-item active" data-image-id="{variant.image_id}">' in content
+    assert content.count("carousel-item active") == 1
+    assert content.count('class="active" aria-current="true"') == 1
+
+
+@pytest.mark.parametrize("param", ["x", "999999", "other", "not_live", "no_stock"])
+def test_product_page_chosen_variant_ignored(client, shop_pages, param):
+    product, other = shop_pages
+    add_images(product, 2)
+    variant = product.variants.exclude(image=None).get()
+    variant_id = {"x": "x", "999999": "999999", "other": other.variants.get().id}.get(param, variant.id)
+    if param == "not_live":
+        variant.live = False
+        variant.save()
+    if param == "no_stock":
+        variant.stock = 0
+        variant.save()
+    url = reverse("shop:product_detail", args=(product.slug,))
+    resp = client.get(f"{url}?variant={variant_id}")
+    assert resp.context.get("selected_variant_id") is None
+    content = " ".join(resp.content.decode().split())
+    assert " selected>" not in content
+    if param == "no_stock":
+        # (its image is still shown first)
+        assert f'<div class="carousel-item active" data-image-id="{variant.image_id}">' in content
+    else:
+        # the first image
+        assert f'<div class="carousel-item active" data-image-id="{product.images[0].image.id}">' in content
+
+
 def test_shop_card_image_class(client, shop_pages):
     # (the card's image, for variant_images.js to switch)
     add_images(shop_pages[0], 2)
