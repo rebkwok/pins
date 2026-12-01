@@ -101,6 +101,11 @@
         "* 0-3 * * WED"
       ]
     },
+    {
+      "matchManagers": ["pep621"],
+      "matchDepNames": ["stripe"],
+      "allowedVersions": "<17"
+    },
     // EXAMPLE: If required, pin a specific dependency to an upper allowed version
     // Otherwise renovate will use the general "widen" strategy to change the upper limit in pyproject.toml
     // and will bump it anyway

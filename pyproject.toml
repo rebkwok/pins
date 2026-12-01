@@ -33,7 +33,7 @@ dependencies = [
     "envdir<=1.0.1",
     "django-ses[events]<=4.8.2",
     "pygments<=2.21.0",
-    "stripe>=16.0.0,<18",
+    "stripe>=16.0.0,<17",
 ]
 
 [dependency-groups]
