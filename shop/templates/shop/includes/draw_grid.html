@@ -1,0 +1,72 @@
+{% load shoptags %}
+{% comment %}
+A draw's number grid (see Draw.grid, views.draw_context): tapping a number adds
+it to the basket, or removes it if it's yours. Every button posts the form
+(htmx: views.draw_numbers), which replaces the controls, the numbers and the
+summary by id (oob), and the message in the status line (which stays, so
+screen readers announce the new message; it always takes its space, so the
+grid doesn't move). The buttons keep their ids, so htmx keeps their focus.
+{% endcomment %}
+{% if not oob %}
+    <form class="draw" method="post" action="{% url 'shop:draw_numbers' draw.id %}" hx-post="{% url 'shop:draw_numbers' draw.id %}" hx-swap="none">
+        {% csrf_token %}
+{% endif %}
+        <div id="draw-controls-{{ draw.id }}" class="draw__controls"{% if oob %} hx-swap-oob="true"{% endif %}>
+            <input type="hidden" name="range" value="{{ grid.range_index }}">
+            <ul class="draw__key" aria-label="Key">
+                <li><span class="draw__swatch" aria-hidden="true"></span>Available</li>
+                <li><span class="draw__swatch draw__swatch--yours" aria-hidden="true"></span>Yours</li>
+                <li><span class="draw__swatch draw__swatch--taken" aria-hidden="true">7</span>Taken</li>
+            </ul>
+            <div class="draw__actions">
+                <button type="submit" name="lucky_dip" value="1" id="draw-lucky-dip-{{ draw.id }}" class="btn draw__lucky-dip" title="Add a random number">Lucky Dip</button>
+                <label class="draw__show-taken">
+                    {# (posts the form when changed; without JavaScript, it's sent with the next change) #}
+                    <input type="checkbox" name="show_taken" value="1" id="draw-show-taken-{{ draw.id }}"{% if grid.show_taken %} checked{% endif %}
+                        hx-post="{% url 'shop:draw_numbers' draw.id %}" hx-trigger="change" hx-include="closest form" hx-swap="none">
+                    Show taken numbers
+                </label>
+            </div>
+            {% if grid.ranges|length > 1 %}
+                <div class="draw__ranges" role="group" aria-label="Numbers to show">
+                    {% for index, label in grid.ranges %}
+                        <button type="submit" name="show_range" value="{{ index }}" id="draw-range-{{ draw.id }}-{{ index }}" class="draw__range" aria-pressed="{% if index == grid.range_index %}true{% else %}false{% endif %}">{{ label }}</button>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        </div>
+
+        {% if oob %}
+            <span id="draw-message-{{ draw.id }}" class="draw__message draw__message--{{ message_kind }}" hx-swap-oob="true">{{ message }}</span>
+        {% else %}
+            <p class="draw__status" role="status"><span id="draw-message-{{ draw.id }}" class="draw__message draw__message--{{ message_kind }}">{{ message }}</span></p>
+        {% endif %}
+
+        <div id="draw-numbers-{{ draw.id }}" class="draw__numbers"{% if oob %} hx-swap-oob="true"{% endif %}>
+            {% if not numbers_left %}
+                <p class="draw__sold-out">All the numbers have been taken – thank you! Numbers can come back if a basket times out, so check again later.</p>
+            {% endif %}
+            <div class="draw__grid" role="group" aria-label="Numbers">
+                {% for n in grid.numbers %}
+                    <button type="submit" name="number" value="{{ n.variant_id }}" id="draw-number-{{ n.variant_id }}" class="draw__number draw__number--{{ n.status }}"{% if n.status == "taken" %} disabled{% endif %} aria-pressed="{% if n.status == 'yours' %}true{% else %}false{% endif %}" aria-label="Number {{ n.number }}{% if n.status == 'yours' %}, in your basket{% elif n.status == 'taken' %}, taken{% endif %}">{{ n.number }}</button>
+                {% endfor %}
+            </div>
+            {% if not grid.numbers %}
+                <p class="draw__none-shown">All these numbers are taken. Try another range.</p>
+            {% endif %}
+        </div>
+
+        <div id="draw-summary-{{ draw.id }}" class="draw__summary"{% if oob %} hx-swap-oob="true"{% endif %}>
+            {% if grid.yours %}
+                <div class="draw__summary-text">
+                    <p>In your basket: <strong>{{ yours_text }}</strong></p>
+                    <p>{{ grid.yours|length }} × {{ draw.price|gbp }} = {{ yours_total|gbp }}</p>
+                </div>
+                <a href="{% url 'shop:basket' %}" class="btn basket-btn">Go to basket</a>
+            {% else %}
+                <p>No numbers in your basket yet.</p>
+            {% endif %}
+        </div>
+{% if not oob %}
+    </form>
+{% endif %}

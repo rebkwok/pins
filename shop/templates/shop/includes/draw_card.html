@@ -1,0 +1,27 @@
+{% load wagtailimages_tags shoptags %}
+{# A draw on the shop page (in the Draws category, or a search): how many numbers are left, linking to its page to choose them (product: a Draw) #}
+<article class="shop-card shop-card--draw">
+    <div class="shop-card__media">
+        <a href="{% url 'shop:product_detail' product.slug %}" class="shop-card__image" tabindex="-1" aria-hidden="true">
+            {% with image=product.images.0 %}
+                {% if image %}
+                    {% image image.image fill-400x400-c100 loading="lazy" alt="" class="shop-card__img" %}
+                {% else %}
+                    {% include "shop/includes/no_photo.html" %}
+                {% endif %}
+            {% endwith %}
+        </a>
+    </div>
+    <h3 class="shop-card__name"><a href="{% url 'shop:product_detail' product.slug %}">{{ product.name }}</a></h3>
+    <div class="shop-card__price"><strong>{{ product.price|gbp }}</strong> per number</div>
+    {% with left=product.numbers_left on_sale=product.is_on_sale %}
+        {% if not on_sale %}
+            <p class="shop-card__stock shop-card__stock--out">Sales closed</p>
+        {% elif left %}
+            <p class="shop-card__stock">{{ left }} number{{ left|pluralize }} left</p>
+        {% else %}
+            <p class="shop-card__stock shop-card__stock--out">All numbers taken</p>
+        {% endif %}
+        <a href="{% url 'shop:product_detail' product.slug %}" class="btn basket-btn shop-card__draw-link">{% if on_sale and left %}Choose numbers{% else %}See the draw{% endif %}</a>
+    {% endwith %}
+</article>

@@ -584,6 +584,19 @@
   color: var(--white);
 }
 
+/* Special offers and Draws: not product categories, so they look different:
+   cream, with an icon */
+.shop-categories a.shop-categories__special {
+  gap: 8px;
+  background-color: #f8f7d8;
+  font-weight: 600;
+}
+
+.shop-categories a.shop-categories__special[aria-current='true'] {
+  background-color: var(--pins-strong);
+  color: var(--white);
+}
+
 .shop-category__title {
   margin-top: 24px;
 }
@@ -1452,4 +1465,306 @@ a.btn.shop-basket-link:hover {
   border-radius: 4px;
   font-size: 0.95rem;
   background: #fff3cd;
+}
+
+/* # DRAWS (e.g. 50/50s): the draw's page, its number grid (draw_grid.html), its
+   card, and the shop's "Draw now on" box */
+
+.draw-page__details {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.draw-details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 20px;
+  margin: 0;
+  padding: 16px 20px;
+  border-radius: 8px;
+  background: #f8f7d8;
+}
+
+.draw-details dt {
+  font-weight: 400;
+  color: #5e4e49;
+}
+
+.draw-details dd {
+  margin: 0;
+  font-weight: 700;
+}
+
+.draw__heading {
+  font-size: 1.6rem;
+  margin-bottom: 16px;
+}
+
+.draw__closed,
+.draw__sold-out {
+  padding: 14px 16px;
+  border-radius: 6px;
+  background: #f8f7d8;
+  font-weight: 600;
+}
+
+.draw__controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.draw__key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.95rem;
+}
+
+.draw__key li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.draw__swatch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid #c9a397;
+  background: var(--white);
+  font-size: 0.75rem;
+}
+
+.draw__swatch--yours {
+  border-color: var(--pins-strong);
+  background: var(--pins-strong);
+}
+
+.draw__swatch--taken {
+  border-color: #eeeae8;
+  background: #eeeae8;
+  color: #6e6562;
+  text-decoration: line-through;
+}
+
+.draw__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+.btn.draw__lucky-dip {
+  min-height: 48px;
+  padding: 0 20px;
+  border: 1px solid var(--pins-strong);
+  background: var(--white);
+  color: var(--pins-strong);
+  font-weight: 600;
+}
+
+.draw__show-taken {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.draw__show-taken input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--pins-strong);
+}
+
+.draw__ranges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.draw__range {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid #b9aaa5;
+  border-radius: 22px;
+  background: var(--white);
+  color: #2b211e;
+}
+
+.draw__range[aria-pressed='true'] {
+  border-color: #2b211e;
+  background: #2b211e;
+  color: var(--white);
+  font-weight: 700;
+}
+
+/* The status line always takes its space (two lines on phones), so the grid
+   doesn't move when a message appears */
+.draw__status {
+  margin: 16px 0;
+}
+
+.draw__message {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  line-height: 1.4;
+  background: #f4f1ef;
+  color: #5e4e49;
+}
+
+.draw__message--success {
+  background: #eef6ee;
+  color: #23502a;
+}
+
+.draw__message--problem {
+  background: #fbeaea;
+  color: #8b0000;
+}
+
+.draw__message a {
+  color: inherit;
+}
+
+@media (max-width: 575.98px) {
+  .draw__message {
+    min-height: 70px;
+  }
+}
+
+.draw__grid {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 575.98px) {
+  .draw__grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+.draw__number {
+  height: 48px;
+  padding: 0;
+  border: 1px solid #c9a397;
+  border-radius: 6px;
+  background: var(--white);
+  color: #3a2a25;
+  font-weight: 600;
+}
+
+.draw__number--yours {
+  border-color: var(--pins-strong);
+  background: var(--pins-strong);
+  color: var(--white);
+}
+
+.draw__number--taken {
+  border-color: #eeeae8;
+  background: #eeeae8;
+  color: #6e6562;
+  text-decoration: line-through;
+  cursor: not-allowed;
+}
+
+.draw__number:focus-visible,
+.draw__range:focus-visible,
+.draw__lucky-dip:focus-visible {
+  outline: 3px solid #1f5fa8;
+  outline-offset: 2px;
+}
+
+.draw__none-shown {
+  margin-top: 12px;
+  color: #5e4e49;
+}
+
+.draw__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-top: 20px;
+  padding: 16px 20px;
+  border: 1px solid #e3d3ce;
+  border-radius: 8px;
+}
+
+.draw__summary p {
+  margin: 0;
+}
+
+.draw__summary .btn.basket-btn {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 24px;
+}
+
+.shop-card .shop-card__draw-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: auto;
+}
+
+/* "Choose numbers" (and "See the draw"): a compact button */
+.shop-card .btn.shop-card__draw-link,
+.shop-draw .btn.basket-btn {
+  min-height: 40px;
+  padding: 4px 14px;
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.shop-draws__list {
+  display: grid;
+  gap: 16px;
+}
+
+.shop-draw {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding: 16px;
+  border-radius: 4px;
+  background: #f8f7d8;
+}
+
+.shop-draw__name {
+  font-size: 1.25rem;
+  margin: 0 0 4px;
+}
+
+.shop-draw__details {
+  margin: 0;
+}
+
+.shop-draw .btn.basket-btn {
+  display: flex;
+  align-items: center;
+}
+
+.basket-item__problem {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: darkred;
 }

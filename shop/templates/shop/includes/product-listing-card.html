@@ -1,5 +1,8 @@
 {% load wagtailimages_tags static %}
-{# A product on the shop or a category page. On phones, products with a choice of options link to their page to choose ("Choose options"), as a drop-down doesn't fit #}
+{# A product on the shop or a category page. On phones, products with a choice of options link to their page to choose ("Choose options"), as a drop-down doesn't fit. (A draw has its own card.) #}
+{% if product.is_draw %}
+{% include "shop/includes/draw_card.html" %}
+{% else %}
 {% with has_choice=product.live_variants|length|default:0 %}
 <article class="shop-card{% if has_choice > 1 and not product.out_of_stock %} shop-card--options{% endif %}">
     <div class="shop-card__media">
@@ -26,3 +29,4 @@
     {% endif %}
 </article>
 {% endwith %}
+{% endif %}

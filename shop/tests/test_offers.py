@@ -558,12 +558,18 @@ def test_shop_page_no_offers(shop_url):
 def test_offers_category(shop_url, calendar_offer, calendar):
     resp = Client().get(shop_url)
     content = html.unescape(resp.content.decode())
-    assert '<a href="?category=special-offers">Special offers</a>' in content
+    assert (
+        '<a href="?category=special-offers" class="shop-categories__special">'
+        '<i class="fa-solid fa-tag" aria-hidden="true"></i>Special offers</a>'
+    ) in content
     resp = Client().get(shop_url + "?category=special-offers")
     assert resp.context["offers"] == [calendar_offer]
     assert resp.context["products"] == []
     content = html.unescape(resp.content.decode())
-    assert '<a href="?category=special-offers" aria-current="true">Special offers</a>' in content
+    assert (
+        '<a href="?category=special-offers" class="shop-categories__special" aria-current="true">'
+        '<i class="fa-solid fa-tag" aria-hidden="true"></i>Special offers</a>'
+    ) in content
     assert "There's nothing in this category" not in content
 
 

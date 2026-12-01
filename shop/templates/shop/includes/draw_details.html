@@ -1,0 +1,12 @@
+{% load shoptags %}
+{# A draw's numbers left, prize so far and closing time (replaced by htmx when the visitor changes their numbers, see views.draw_numbers) #}
+<dl id="draw-details-{{ draw.id }}" class="draw-details"{% if oob %} hx-swap-oob="true"{% endif %}>
+    <dt>Numbers left</dt>
+    <dd>{{ numbers_left }} of {{ numbers_total }}</dd>
+    <dt>Prize so far</dt>
+    <dd>{{ draw.prize_so_far|gbp }}</dd>
+    {% if draw.sales_close %}
+        <dt>Closes</dt>
+        <dd>{{ draw.sales_close|date:"l j F, P" }}</dd>
+    {% endif %}
+</dl>

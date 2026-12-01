@@ -1,12 +1,13 @@
 import logging
 import math
+import random
 
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import BadRequest
 from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponseRedirect
-from django.shortcuts import render, get_object_or_404
+from django.shortcuts import get_object_or_404, redirect, render
 from django.template.response import TemplateResponse
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -34,6 +35,7 @@ from .models import (
     SHIPPING_METHODS,
     SHIPPING_NONE,
     DiscountCode,
+    Draw,
     Offer,
     OrderItem,
     Product,
@@ -182,6 +184,11 @@ def get_basket_context(basket_data):
         item_data["product_type"] = product.name
         item_data["category"] = product.category.title
         item_data["variant_name"] = variant.variant_full_name()
+        # A draw's number: no quantity to change; it can't be bought once its
+        # draw is closed
+        item_data["is_draw"] = product.is_draw
+        item_data["draw_closed"] = product.is_draw and not Draw.from_product(product).is_on_sale()
+        item_data["draw_number"] = variant.draw_number
         # the most it can be changed to (its stock was taken when added); None
         # if there's no stock limit
         available = variant.available
@@ -193,6 +200,11 @@ def get_basket_context(basket_data):
             (carousel_image.image for carousel_image in product.images), None
         )
         items_by_product.setdefault(product.identifier, []).append(item_data)
+    # A draw's numbers in number order (other products' variants in the order
+    # they were added)
+    for product_items in items_by_product.values():
+        if product_items[0]["is_draw"]:
+            product_items.sort(key=lambda item_data: item_data["draw_number"])
     basket_data["items"] = items_by_product
     return {"basket": basket_data, "basket_quantity": basket_quantity}
 
@@ -230,9 +242,22 @@ class ProductDetailView(DetailView):
     template_name = "shop/shop_product_page.html"
     context_object_name = "product"
 
+    def get_template_names(self):
+        if self.object.is_draw:
+            return ["shop/draw_page.html"]
+        return super().get_template_names()
+
     def get_context_data(self, **kwargs):
         context_data = super().get_context_data(**kwargs)
         context_data["detail_page"] = True
+        if self.object.is_draw:
+            # (a range of numbers, e.g. ?range=1 for 101-200, after changing
+            # the basket without JavaScript)
+            range_index = _get_int(self.request.GET, "range", default=0, min_value=0)
+            context_data.update(
+                draw_context(self.request, Draw.from_product(self.object), range_index)
+            )
+            return context_data
         context_data["offers"] = Offer.offers_for(self.object, basket_variants(self.request))
         # A variant to start with (e.g. from an offer's link, ?variant=<id>): chosen
         # in the options (if it has stock), with its image shown first
@@ -247,6 +272,158 @@ class ProductDetailView(DetailView):
         if not variant_id.isdigit():
             return None
         return self.object.live_variants.filter(pk=variant_id).first()
+
+
+# Draws: the shop's number grid (see Draw.grid). Each change (tapping a number,
+# a lucky dip, another range of numbers, showing taken numbers or not) posts the
+# grid's form, and the grid's parts are replaced (htmx), with a message in its
+# status line.
+
+DRAW_HINT = "Tap a number to add it to your basket, tap again to remove it."
+DRAW_CLOSED_MESSAGE = "Sorry, sales for this draw have closed."
+DRAW_NONE_LEFT_MESSAGE = "Sorry, there are no numbers left."
+
+
+def _basket_variant_ids(request):
+    """The variants in the visitor's basket (from the database, as it may have changed)"""
+    basket = get_existing_basket(request)
+    if basket is None:
+        return set()
+    return set(basket.items.values_list("product_id", flat=True))
+
+
+def draw_context(request, draw, range_index=0, show_taken=True, message=None, kind="hint"):
+    """
+    The draw's grid for this visitor, with a message for its status line (kind:
+    "hint", "success" or "problem")
+    """
+    grid = draw.grid(_basket_variant_ids(request), range_index, show_taken)
+    yours = [str(number) for number in grid.yours]
+    return {
+        "draw": draw,
+        "grid": grid,
+        # e.g. "7, 23 and 42"
+        "yours_text": " and ".join([", ".join(yours[:-1]), yours[-1]]) if len(yours) > 1 else "".join(yours),
+        "yours_total": draw.price * len(grid.yours),
+        "numbers_left": draw.numbers_left(),
+        "numbers_total": draw.variants.filter(live=True).count(),
+        "message": message or DRAW_HINT,
+        "message_kind": kind if message else "hint",
+    }
+
+
+def _add_draw_number(request, draw, variant_id):
+    """
+    Add the number (variant) to the visitor's basket: (message, kind, the
+    variant if it was added); kind "taken" if someone else has it
+    """
+    number = draw.variants.filter(pk=variant_id).values_list("draw_number", flat=True).first()
+    if number is None:
+        return ITEM_UNAVAILABLE_MESSAGE, "problem", None
+    with transaction.atomic():
+        # Locked until it's in the basket, so two baskets can't both take it
+        variant = (
+            ProductVariant.objects.select_related("product")
+            .select_for_update()
+            .filter(pk=variant_id, live=True)
+            .first()
+        )
+        if variant is None or variant.stock <= 0:
+            return f"Sorry, number {number} has just been taken by someone else.", "taken", None
+        basket = get_existing_basket(request)
+        problem = basket_limit_problem(basket, variant, 1)
+        if problem:
+            log_basket_limit(request, basket, variant, 1, problem)
+            return basket_limit_html(problem), "problem", None
+        basket = get_or_create_basket(request)
+        basket.add(variant, quantity=1)
+        # (totals, and the basket's timeout)
+        basket.update(request)
+    return f"Number {number} added to your basket.", "success", variant
+
+
+def _toggle_draw_number(request, draw, variant_id):
+    """Remove the number from the visitor's basket if it's there, else add it"""
+    basket = get_existing_basket(request)
+    variant = draw.variants.filter(pk=variant_id).first()
+    item = basket.find(BasketItem.get_product_ref(variant)) if basket and variant else None
+    if item is not None:
+        basket.remove(item.ref)
+        basket.update(request)
+        return f"Number {variant.draw_number} removed from your basket.", "success", None
+    if not draw.is_on_sale():
+        return DRAW_CLOSED_MESSAGE, "problem", None
+    return _add_draw_number(request, draw, variant_id)
+
+
+def _lucky_dip(request, draw):
+    """Add a random number that's left"""
+    if not draw.is_on_sale():
+        return DRAW_CLOSED_MESSAGE, "problem", None
+    left = list(draw.variants.filter(live=True, stock__gt=0).values_list("id", flat=True))
+    random.shuffle(left)
+    # (another basket may take a number meanwhile: try another)
+    for variant_id in left[:10]:
+        message, kind, variant = _add_draw_number(request, draw, variant_id)
+        if variant is not None:
+            return f"Lucky Dip: number {variant.draw_number} added to your basket.", kind, variant
+        if kind != "taken":
+            return message, kind, None
+    return DRAW_NONE_LEFT_MESSAGE, "problem", None
+
+
+def closed_draws_in(basket):
+    """The names of draws whose numbers are in the basket, but whose sales have closed"""
+    names = []
+    for item in basket.get_items():
+        product = item.product.product if item.product is not None else None
+        if (
+            product is not None
+            and product.is_draw
+            and not Draw.from_product(product).is_on_sale()
+            and product.name not in names
+        ):
+            names.append(product.name)
+    return names
+
+
+@require_POST
+def draw_numbers(request, draw_id):
+    draw = get_object_or_404(Draw, pk=draw_id, live=True)
+    range_index = _get_int(request.POST, "range", default=0, min_value=0)
+    show_taken = "show_taken" in request.POST
+    message, kind = None, "hint"
+    changes_basket = "number" in request.POST or "lucky_dip" in request.POST
+    if changes_basket and _payment_in_progress(request):
+        message, kind = PAYMENT_IN_PROGRESS_MESSAGE, "problem"
+    elif "number" in request.POST:
+        message, kind, _ = _toggle_draw_number(
+            request, draw, _get_int(request.POST, "number", min_value=1)
+        )
+    elif "lucky_dip" in request.POST:
+        message, kind, variant = _lucky_dip(request, draw)
+        if variant is not None:
+            # (showing the number)
+            range_index = draw.range_of(variant)
+    elif "show_range" in request.POST:
+        range_index = _get_int(request.POST, "show_range", min_value=0)
+    if kind == "taken":
+        kind = "problem"
+
+    if not request.headers.get("HX-Request"):
+        # (without JavaScript: back to the draw's page, with the message)
+        if message:
+            level = messages.SUCCESS if kind == "success" else messages.ERROR
+            messages.add_message(request, level, message)
+        return redirect(f"{draw.get_absolute_url()}?range={range_index}")
+    context = draw_context(request, draw, range_index, show_taken, message, kind)
+    html = render_to_string("shop/includes/draw_grid.html", {**context, "oob": True}, request)
+    html += render_to_string("shop/includes/draw_details.html", {**context, "oob": True}, request)
+    html += (
+        "<div id='basket-icon' class='navigation__basket' hx-swap-oob='true'>"
+        f"{_basket_icon_html(request, get_existing_basket_quantity(request))}</div>"
+    )
+    return HttpResponse(html)
 
 
 @require_GET
@@ -1091,6 +1268,14 @@ def checkout_view(request):
         # The discount code doesn't apply (any more): back to the basket, rather
         # than paying the full price
         return _discount_problem_redirect(request, basket)
+    closed_draws = closed_draws_in(basket)
+    if closed_draws:
+        messages.error(
+            request,
+            f"Sales for {' and '.join(closed_draws)} have closed: remove "
+            f"{'its' if len(closed_draws) == 1 else 'their'} numbers from your basket to check out.",
+        )
+        return HttpResponseRedirect(reverse("shop:basket"))
     # A discount code may cover the whole basket, so there's nothing to pay
     free = basket.count > 0 and basket.total == 0
 

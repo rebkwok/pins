@@ -1,0 +1,22 @@
+{% load shoptags %}
+{# The shop page's draws on sale (draws), at the top of the whole shop: each one's price, numbers left and closing time, linking to its page #}
+<section class="shop-category shop-draws" aria-labelledby="shop-draws-title">
+    <h2 class="shop-category__title" id="shop-draws-title">{% if draws|length > 1 %}Draws{% else %}Draw{% endif %} now on</h2>
+    <div class="shop-draws__list">
+        {% for draw in draws %}
+            <article class="shop-draw">
+                <div>
+                <h3 class="shop-draw__name"><a href="{% url 'shop:product_detail' draw.slug %}">{{ draw.name }}</a></h3>
+                <p class="shop-draw__details">
+                    <strong>{{ draw.price|gbp }}</strong> per number
+                    {% with left=draw.numbers_left %}
+                        · {% if left %}{{ left }} number{{ left|pluralize }} left{% else %}All numbers taken{% endif %}
+                    {% endwith %}
+                    {% if draw.sales_close %}· Closes {{ draw.sales_close|date:"l j F, P" }}{% endif %}
+                </p>
+                </div>
+                <a href="{% url 'shop:product_detail' draw.slug %}" class="btn basket-btn">Choose numbers</a>
+            </article>
+        {% endfor %}
+    </div>
+</section>

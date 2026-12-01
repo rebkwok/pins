@@ -1,0 +1,41 @@
+{% extends "shop/base.html" %}
+{% load previewtags wagtailcore_tags shoptags %}
+
+{# A draw's page (see Draw): its details, and the grid to choose numbers (draw_grid.html) while it's on sale #}
+
+{% block title %}{{ product.name }}{% endblock %}
+
+{% block link_preview %}{% link_preview title=product.name description=product.description image=product.images.0.image %}{% endblock %}
+
+{% block content %}
+    {% include "shop/includes/header-hero.html" with title=product.name %}
+
+    <div class="container shop-product draw-page">
+        <div class="row g-5">
+            <div class="col-12 col-lg-5 draw-page__details">
+                {# (a div, not a paragraph: see product_price.html) #}
+                <div class="shop-card__price"><strong>{{ draw.price|gbp }}</strong> per number</div>
+                {% if product.description %}
+                    <div class="shop-product__description">{{ product.description|richtext }}</div>
+                {% endif %}
+                {% include "shop/includes/draw_details.html" %}
+                {% if product.images %}
+                    {% include "shop/includes/product_images.html" %}
+                {% endif %}
+            </div>
+            <div class="col-12 col-lg-7">
+                {% if draw.is_on_sale %}
+                    <section aria-labelledby="draw-choose">
+                        <h2 id="draw-choose" class="draw__heading">Choose your numbers</h2>
+                        {% include "shop/includes/draw_grid.html" %}
+                    </section>
+                {% else %}
+                    <p class="draw__closed">
+                        Sales for this draw closed{% if draw.sales_close %} on {{ draw.sales_close|date:"l j F, P" }}{% endif %}.
+                        Thank you to everyone who took part!
+                    </p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+{% endblock content %}

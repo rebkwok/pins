@@ -35,7 +35,7 @@ from common.users import real_users_q
 
 from . import activity
 from .admin_views import SHIPPABLE_STATUSES
-from .models import DISPATCHERS_GROUP, Order, OrderItem, Product, ProductVariant
+from .models import DISPATCHERS_GROUP, Order, OrderItem, Product, ProductVariant, collated
 from .payment import PayByStripe
 from .templatetags.shoptags import gbp
 
@@ -438,7 +438,8 @@ class OrderDetailView(OrderViewMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         order = self.order
-        items = list(order.items.select_related("dispatcher", "shipped_by"))
+        # (a draw's numbers together, in order)
+        items = collated(order.items.select_related("dispatcher", "shipped_by"))
         context.update(
             items=items,
             can_ship=order.can_ship_items

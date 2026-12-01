@@ -32,6 +32,7 @@ from .models import (
     ShopSettings,
     file_in_shop_collection,
     items_shipped,
+    collated,
     order_items_for_variants,
 )
 
@@ -314,7 +315,7 @@ def shop_order_email(order):
     The shop's new order email: the order's details, with each item's dispatcher,
     so the shop can pass on anything a dispatcher hasn't been emailed about
     """
-    items = list(order.items.select_related("dispatcher"))
+    items = collated(order.items.select_related("dispatcher"))
     dispatch_notes = [_item_dispatch_note(order, item) for item in items]
     notes = [note for note, _ in dispatch_notes]
     pass_on = [pass_on for _, pass_on in dispatch_notes]
@@ -483,7 +484,7 @@ def customer_order_email(order):
     blocks = [
         Paragraph(intro),
         *(collection_blocks(order) if order.status == order.Status.PROCESSING else []),
-        *order_items_lines(order, list(order.items.all())),
+        *order_items_lines(order, collated(order.items.all())),
         *([Paragraph("Your order is complete.")] if order.status == order.Status.COMPLETED else []),
         Link("View your order", order_status_url(order)),
     ]

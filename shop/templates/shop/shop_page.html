@@ -33,11 +33,16 @@
         {% if filter_categories|length > 1 or offers_category_slug %}
             <nav class="shop-categories" aria-label="Categories">
                 <a href="{% shop_filter_url category='' %}"{% if not category_slug %} aria-current="true"{% endif %}>All</a>
+                {# (Special offers and Draws look different from the product categories) #}
                 {% if offers_category_slug %}
-                    <a href="{% shop_filter_url category=offers_category_slug %}"{% if offers_selected %} aria-current="true"{% endif %}>Special offers</a>
+                    <a href="{% shop_filter_url category=offers_category_slug %}" class="shop-categories__special"{% if offers_selected %} aria-current="true"{% endif %}><i class="fa-solid fa-tag" aria-hidden="true"></i>Special offers</a>
                 {% endif %}
                 {% for category in filter_categories %}
-                    <a href="{% shop_filter_url category=category.slug %}"{% if category.slug == category_slug %} aria-current="true"{% endif %}>{{ category.title }}</a>
+                    {% if category.slug == draws_category_slug %}
+                        <a href="{% shop_filter_url category=category.slug %}" class="shop-categories__special"{% if category.slug == category_slug %} aria-current="true"{% endif %}><i class="fa-solid fa-ticket" aria-hidden="true"></i>{{ category.title }}</a>
+                    {% else %}
+                        <a href="{% shop_filter_url category=category.slug %}"{% if category.slug == category_slug %} aria-current="true"{% endif %}>{{ category.title }}</a>
+                    {% endif %}
                 {% endfor %}
             </nav>
         {% endif %}
@@ -53,6 +58,10 @@
             </p>
         {% elif category_slug and not products and not offers %}
             <p class="shop-results">There's nothing in this category at the moment.</p>
+        {% endif %}
+
+        {% if draws %}
+            {% include "shop/includes/shop_draws.html" %}
         {% endif %}
 
         {% if offers %}

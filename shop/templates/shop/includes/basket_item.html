@@ -21,6 +21,9 @@ it).
         {% for extra_row in item.extra_rows %}
             <span class="basket-item__note">{{ extra_row.label }}</span>
         {% endfor %}
+        {% if item.draw_closed %}
+            <span class="basket-item__problem">Sales for this draw have closed: remove this number to check out.</span>
+        {% endif %}
     </div>
     <div class="basket-item__price">
         {% if item.extra_rows %}
@@ -31,6 +34,8 @@ it).
     {% if editable %}
         <form class="shop-form basket-item__controls" action="" method="POST">
             {% csrf_token %}
+            {# (a draw's number: just the remove button) #}
+            {% if not item.is_draw %}
             <div class="input-group quantity">
                 <button
                     type="button"
@@ -63,6 +68,7 @@ it).
                 hx-trigger="quantity-changed-{{ item.product_id }} from:body"
                 hx-sync="closest form:queue all"
             >
+            {% endif %}
             <button type="submit"
                 class="btn basket-item__remove"
                 value="X"

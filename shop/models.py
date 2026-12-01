@@ -1,7 +1,7 @@
 from datetime import timedelta
 from itertools import groupby
 from typing import NamedTuple
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 import logging
 import secrets
@@ -1029,6 +1029,28 @@ def basket_items_for_variants(variant_ids):
 
 def order_items_for_variants(variant_ids):
     return _items_for_variants(OrderItem, variant_ids)
+
+
+def collated(items):
+    """
+    Order items in their order, except that each draw's numbers are together
+    (where its first number is), in number order
+    """
+    groups = {}
+    for index, item in enumerate(items):
+        variant = item.product
+        if variant is not None and variant.draw_number is not None:
+            key = ("draw", variant.product_id)
+        else:
+            key = ("item", index)
+        groups.setdefault(key, []).append(item)
+    return [
+        item
+        for key, group in groups.items()
+        for item in (
+            sorted(group, key=lambda item: item.product.draw_number) if key[0] == "draw" else group
+        )
+    ]
 
 
 def _they(count, singular, plural):
@@ -2311,6 +2333,26 @@ class ProductVariant(Orderable):
 
 # The most numbers a draw can have
 MAX_DRAW_NUMBERS = 1000
+# The shop's number grid shows this many numbers at a time
+DRAW_RANGE_SIZE = 100
+
+
+class DrawNumber(NamedTuple):
+    """A number in the shop's grid: "available", "yours" (in the basket) or "taken" """
+
+    variant_id: int
+    number: int
+    status: str
+
+
+class DrawGrid(NamedTuple):
+    """The shop's number grid for a draw, for one visitor (see Draw.grid)"""
+
+    numbers: list  # DrawNumbers, in the range shown
+    ranges: list  # (index, label) for each range of DRAW_RANGE_SIZE numbers
+    range_index: int
+    show_taken: bool
+    yours: list  # the numbers in the visitor's basket, in order
 
 
 class DrawAdminForm(WagtailAdminModelForm):
@@ -2494,10 +2536,12 @@ class Draw(Product):
 
     numbers_display.short_description = "Numbers"
 
-    def money_display(self):
+    def money_taken(self):
         """The money taken for numbers in paid orders"""
-        total = self._paid_items().aggregate(total=models.Sum("total"))["total"] or 0
-        return f"£{total:,.2f}"
+        return self._paid_items().aggregate(total=models.Sum("total"))["total"] or Decimal(0)
+
+    def money_display(self):
+        return f"£{self.money_taken():,.2f}"
 
     money_display.short_description = "Taken"
 
@@ -2512,6 +2556,78 @@ class Draw(Product):
         return "On sale"
 
     status_display.short_description = "Status"
+
+    # For the shop
+
+    @classmethod
+    def from_product(cls, product):
+        """A draw product (e.g. from the shop's product list) as a Draw"""
+        draw = cls.__new__(cls)
+        draw.__dict__ = product.__dict__.copy()
+        return draw
+
+    @classmethod
+    def on_sale(cls):
+        """The draws customers can buy numbers in now"""
+        return [
+            draw
+            for draw in cls.objects.filter(live=True, variants__live=True)
+            .distinct()
+            .order_by("sales_close", "pk")
+            if not draw.is_closed()
+        ]
+
+    def is_on_sale(self):
+        return self.live and not self.is_closed()
+
+    def numbers_left(self):
+        return self.variants.filter(live=True, stock__gt=0).count()
+
+    def prize_so_far(self):
+        """Half the money taken (the other half is for the dogs)"""
+        return (self.money_taken() / 2).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+
+    def grid(self, basket_variant_ids, range_index=0, show_taken=True):
+        """
+        The numbers for the shop's grid, DRAW_RANGE_SIZE at a time: those in
+        the range shown (range_index), each available, "yours" (one of
+        basket_variant_ids) or taken; without taken numbers if not show_taken
+        """
+        variants = list(self.variants.filter(live=True).order_by("draw_number"))
+        chunks = [
+            variants[start : start + DRAW_RANGE_SIZE]
+            for start in range(0, len(variants), DRAW_RANGE_SIZE)
+        ] or [[]]
+        range_index = min(max(range_index, 0), len(chunks) - 1)
+        numbers = []
+        for variant in chunks[range_index]:
+            if variant.id in basket_variant_ids:
+                status = "yours"
+            elif variant.stock <= 0:
+                status = "taken"
+            else:
+                status = "available"
+            if status != "taken" or show_taken:
+                numbers.append(DrawNumber(variant.id, variant.draw_number, status))
+        return DrawGrid(
+            numbers=numbers,
+            ranges=[
+                (index, f"{chunk[0].draw_number}–{chunk[-1].draw_number}")
+                for index, chunk in enumerate(chunks)
+                if chunk
+            ],
+            range_index=range_index,
+            show_taken=show_taken,
+            yours=[
+                variant.draw_number for variant in variants if variant.id in basket_variant_ids
+            ],
+        )
+
+    def range_of(self, variant):
+        """The index of the grid's range with this number"""
+        return self.variants.filter(live=True, draw_number__lt=variant.draw_number).count() // (
+            DRAW_RANGE_SIZE
+        )
 
 
 # The order the shop shows its products in
@@ -2602,7 +2718,15 @@ class ShopPage(Page):
         offers_selected = category_slug == OFFERS_CATEGORY_SLUG
         if category_slug:
             products = products.filter(category__slug=category_slug)
-        products = list(products)
+        whole_shop = not category_slug and not query
+        # Draws are shown in the "Draw now on" box on the whole shop (and as
+        # cards in the Draws category and searches)
+        draws = Draw.on_sale() if whole_shop else []
+        products = [
+            Draw.from_product(product) if product.is_draw else product
+            for product in products
+            if not (whole_shop and product.is_draw)
+        ]
         shown_offers = Offer.shown_offers()
         category = Category.objects.filter(slug=category_slug).first() if category_slug else None
 
@@ -2613,10 +2737,14 @@ class ShopPage(Page):
             category_preview_image=self.category_preview_image(category) if category else None,
             category_slug=category_slug,
             total=total,
-            # (the categories with live products, for the category buttons)
-            filter_categories=[
-                category for category in self.categories() if category.live_products.exists()
-            ],
+            # (the categories with live products, for the category buttons;
+            # Draws first)
+            filter_categories=sorted(
+                (category for category in self.categories() if category.live_products.exists()),
+                key=lambda category: category.slug != DRAWS_CATEGORY_SLUG,
+            ),
+            draws=draws,
+            draws_category_slug=DRAWS_CATEGORY_SLUG,
             products=products,
             # (on the whole shop, or as the "Special offers" category; not in
             # searches or other categories)
