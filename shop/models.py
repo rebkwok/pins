@@ -49,6 +49,7 @@ from wagtail.contrib.settings.models import (
 )
 from wagtail.fields import RichTextField
 from wagtail.images.models import Image
+from wagtail.log_actions import log
 from wagtail.models import Collection, Page, Orderable
 from wagtail.snippets.widgets import AdminSnippetChooser
 
@@ -2405,6 +2406,17 @@ class DrawAdminForm(WagtailAdminModelForm):
                 self.cleaned_data["numbers_from"], self.cleaned_data["numbers_to"]
             )
             if added:
+                from . import activity
+
+                log(
+                    instance=draw,
+                    action=activity.DRAW_NUMBERS_ADDED,
+                    data={
+                        "count": len(added),
+                        "first": added[0].draw_number,
+                        "last": added[-1].draw_number,
+                    },
+                )
                 draw.admin_messages = [
                     f"{len(added)} number{pluralize(len(added))} added to the draw."
                 ]
@@ -2552,16 +2564,24 @@ class Draw(Product):
         (new) numbers: returns messages for the admin, e.g. the numbers that
         aren't in the draw
         """
+        from . import activity
+
         by_number = {variant.draw_number: variant for variant in variants}
         all_numbers = set(self.variants.values_list("draw_number", flat=True))
-        reserved, missing = 0, []
+        reserved, missing, logged = 0, [], []
         for supporter in RegularSupporter.objects.filter(active=True):
+            theirs = []
             for number in supporter.number_list():
                 if number in by_number:
                     self.reserve(by_number[number], supporter=supporter)
-                    reserved += 1
+                    theirs.append(number)
                 elif number not in all_numbers:
                     missing.append(f"{supporter.name}: {number}")
+            if theirs:
+                reserved += len(theirs)
+                logged.append([supporter.name, format_numbers(theirs)])
+        if logged:
+            log(instance=self, action=activity.DRAW_REGULARS_RESERVED, data={"reserved": logged})
         messages = []
         if reserved:
             messages.append(

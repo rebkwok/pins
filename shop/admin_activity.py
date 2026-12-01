@@ -24,6 +24,8 @@ from .admin_views import SHOP_ADMIN_MENU_LABEL, DispatchersView
 from .models import (
     Category,
     DiscountCode,
+    Draw,
+    RegularSupporter,
     Offer,
     Order,
     Product,
@@ -37,6 +39,8 @@ from .models import (
 SHOP_MODELS = (
     Product,
     ProductVariant,
+    Draw,
+    RegularSupporter,
     Category,
     Sale,
     Offer,
@@ -61,7 +65,10 @@ def shop_log_entries(user):
     The shop's log entries that the user can see (as in the site history: those
     for the kinds of items they have permissions for)
     """
-    content_types = ContentType.objects.get_for_models(*SHOP_MODELS).values()
+    # (draws are a proxy of products, with their own content type)
+    content_types = ContentType.objects.get_for_models(
+        *SHOP_MODELS, for_concrete_models=False
+    ).values()
     entries = ModelLogEntry.objects.viewable_by_user(user).filter(
         content_type__in=content_types
     )

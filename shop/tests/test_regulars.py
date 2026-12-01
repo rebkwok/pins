@@ -418,3 +418,61 @@ def test_import_shop_admins_only(client):
     client.force_login(user)
     assert client.get(IMPORT_URL).status_code == 200
 
+
+# The shop's activity log: what's done to draws and regular supporters
+
+
+def log_messages(obj):
+    from wagtail.log_actions import registry as log_registry
+
+    return [str(entry.message) for entry in log_registry.get_logs_for_instance(obj).order_by("timestamp", "pk")]
+
+
+def test_draw_numbers_logged(admin_client, supporters):
+    draw, _ = create_draw(admin_client)
+    admin_client.post(reverse("wagtailsnippets_shop_draw:edit", args=(draw.pk,)), draw_form_data(numbers_to="150"))
+    messages = log_messages(draw)
+    assert "Added 100 numbers (1 to 100)" in messages
+    assert "Reserved for regular supporters: Ann Smith: 7, 23" in messages
+    assert "Added 50 numbers (101 to 150)" in messages
+    assert "Reserved for regular supporters: Bob Jones: 150" in messages
+
+
+def test_reserve_and_release_logged(admin_client, regular_draw):
+    reserve(admin_client, regular_draw, number="41", name="Dee")
+    for number in (41, 7):
+        variant = regular_draw.variants.get(draw_number=number)
+        admin_client.post(numbers_url(regular_draw), {"release": str(variant.pk)})
+    refunded = regular_draw.variants.get(draw_number=50)
+    refunded.stock = 0
+    refunded.save()
+    admin_client.post(numbers_url(regular_draw), {"release": str(refunded.pk)})
+    assert log_messages(regular_draw)[-4:] == [
+        "Reserved number 41 for Dee",
+        "Put number 41 back on sale (was reserved: Dee)",
+        "Put number 7 back on sale (was reserved: Ann Smith)",
+        "Put number 50 back on sale (was not available)",
+    ]
+    # (on the shop's activity page)
+    resp = admin_client.get(reverse("shop_activity:index"))
+    assert "Reserved number 41 for Dee" in [str(entry.message) for entry in resp.context["object_list"]]
+
+
+def test_import_logged(admin_client, supporters):
+    resp = upload(admin_client, "name,numbers,email,phone\nAnn Smith,7 23,ann@test.com,07700 900123\nDee,1\n", mode="replace")
+    confirm(admin_client, resp)
+    assert log_messages(RegularSupporter.objects.get(name="Dee")) == ["Imported (new): numbers 1"]
+    assert log_messages(supporters[1]) == ["Made inactive by an import"]
+    # (not the unchanged)
+    assert log_messages(supporters[0]) == []
+    resp = admin_client.get(reverse("shop_activity:index"))
+    assert "Imported (new): numbers 1" in [str(entry.message) for entry in resp.context["object_list"]]
+
+
+def test_supporter_edit_logged(admin_client, supporters):
+    regular = supporters[0]
+    admin_client.post(
+        reverse("wagtailsnippets_shop_regularsupporter:edit", args=(regular.pk,)),
+        {"name": "Ann Smith", "numbers": "7, 24", "email": "ann@test.com", "phone": "07700 900123", "notes": "", "active": "on"},
+    )
+    assert log_messages(regular) == ["Edited: Numbers: 7, 23 → 7, 24"]

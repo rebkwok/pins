@@ -25,6 +25,9 @@ from wagtail.admin.viewsets.base import ViewSet
 from wagtail.admin.views.mixins import SpreadsheetExportMixin
 from wagtail.permission_policies import ModelPermissionPolicy
 
+from wagtail.log_actions import log
+
+from . import activity
 from .admin_views import SHOP_ADMIN_MENU_LABEL
 from .models import (
     Draw,
@@ -244,6 +247,10 @@ class DrawNumbersView(SpreadsheetExportMixin, WagtailAdminTemplateMixin, Templat
             messages.error(request, "That number can't be put back on sale: it's sold or being bought.")
         else:
             self.draw.release(self.draw.variants.get(pk=row.variant_id))
+            was = row.status.lower()
+            if row.name:
+                was += f": {row.name}"
+            log(self.draw, activity.DRAW_NUMBER_RELEASED, data={"number": row.number, "was": was})
             messages.success(request, f"Number {row.number} is back on sale.")
 
     def reserve(self, request):
@@ -269,6 +276,11 @@ class DrawNumbersView(SpreadsheetExportMixin, WagtailAdminTemplateMixin, Templat
                 name=name,
                 email=email,
                 phone=phone,
+            )
+            log(
+                self.draw,
+                activity.DRAW_NUMBER_RESERVED,
+                data={"number": row.number, "name": supporter.name if supporter else name},
             )
             messages.success(
                 request, f"Number {row.number} reserved for {supporter.name if supporter else name}."

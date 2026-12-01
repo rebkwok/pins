@@ -33,6 +33,11 @@ ORDER_DISPUTE_CLOSED = "shop.order.dispute_closed"
 CATEGORY_REORDERED = "shop.category.reordered"
 DISPATCHER_ADDED = "shop.dispatcher.added"
 DISPATCHER_REMOVED = "shop.dispatcher.removed"
+DRAW_NUMBERS_ADDED = "shop.draw.numbers_added"
+DRAW_REGULARS_RESERVED = "shop.draw.regulars_reserved"
+DRAW_NUMBER_RESERVED = "shop.draw.number_reserved"
+DRAW_NUMBER_RELEASED = "shop.draw.number_released"
+SUPPORTER_IMPORTED = "shop.supporter.imported"
 
 
 def gbp(amount):
@@ -151,8 +156,59 @@ class CategoryReordered(ShopLogFormatter):
         )
 
 
+class DrawNumbersAdded(ShopLogFormatter):
+    label = "Draw numbers added"
+
+    def format_message(self, log_entry):
+        count = self.data(log_entry, "count", 0)
+        return (
+            f"Added {count} number{'s' if count != 1 else ''} "
+            f"({self.data(log_entry, 'first')} to {self.data(log_entry, 'last')})"
+        )
+
+
+class DrawRegularsReserved(ShopLogFormatter):
+    label = "Regular supporters' numbers reserved"
+
+    def format_message(self, log_entry):
+        reserved = "; ".join(
+            f"{name}: {numbers}" for name, numbers in self.data(log_entry, "reserved", [])
+        )
+        return f"Reserved for regular supporters: {reserved}"
+
+
+class DrawNumberReserved(ShopLogFormatter):
+    label = "Draw number reserved"
+
+    def format_message(self, log_entry):
+        return f"Reserved number {self.data(log_entry, 'number')} for {self.data(log_entry, 'name')}"
+
+
+class DrawNumberReleased(ShopLogFormatter):
+    label = "Draw number put back on sale"
+
+    def format_message(self, log_entry):
+        was = self.data(log_entry, "was")
+        return f"Put number {self.data(log_entry, 'number')} back on sale{f' (was {was})' if was else ''}"
+
+
+class SupporterImported(ShopLogFormatter):
+    label = "Regular supporter imported"
+
+    def format_message(self, log_entry):
+        change = self.data(log_entry, "change")
+        if change == "Made inactive":
+            return "Made inactive by an import"
+        return f"Imported ({change.lower()}): numbers {self.data(log_entry, 'numbers')}"
+
+
 SHOP_LOG_ACTIONS = {
     CATEGORY_REORDERED: CategoryReordered,
+    DRAW_NUMBERS_ADDED: DrawNumbersAdded,
+    DRAW_REGULARS_RESERVED: DrawRegularsReserved,
+    DRAW_NUMBER_RESERVED: DrawNumberReserved,
+    DRAW_NUMBER_RELEASED: DrawNumberReleased,
+    SUPPORTER_IMPORTED: SupporterImported,
     ORDER_PLACED: OrderPlaced,
     ORDER_PAID: OrderPaid,
     ORDER_SHIPPED: ItemsShipped,

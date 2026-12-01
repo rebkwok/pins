@@ -19,6 +19,9 @@ from wagtail.admin import messages
 from wagtail.admin.views.generic.base import WagtailAdminTemplateMixin
 from wagtail.permission_policies import ModelPermissionPolicy
 
+from wagtail.log_actions import log
+
+from . import activity
 from .admin_views import SHOP_ADMIN_MENU_LABEL
 from .models import RegularSupporter, format_numbers, parse_numbers
 
@@ -137,9 +140,12 @@ def import_rows(rows, mode):
 
 def apply_import(rows):
     for row in rows:
+        if row.action == UNCHANGED:
+            continue
         if row.action == MADE_INACTIVE:
-            RegularSupporter.objects.filter(pk=row.supporter.pk).update(active=False)
-        elif row.action in (NEW, UPDATED):
+            supporter = row.supporter
+            RegularSupporter.objects.filter(pk=supporter.pk).update(active=False)
+        else:
             supporter = row.supporter or RegularSupporter(name=row.name)
             supporter.numbers = row.numbers
             supporter.email = row.email
@@ -147,6 +153,11 @@ def apply_import(rows):
             supporter.notes = row.notes
             supporter.active = True
             supporter.save()
+        log(
+            supporter,
+            activity.SUPPORTER_IMPORTED,
+            data={"change": row.action, "numbers": row.numbers},
+        )
 
 
 class ImportForm(forms.Form):

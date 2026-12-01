@@ -111,3 +111,13 @@ def test_results_and_download(client, logged):
     resp = client.get(URL, {"export": "xlsx"})
     assert resp.status_code == 200
     assert "shop-activity-" in resp["Content-Disposition"]
+
+
+def test_draw_entries(client):
+    # (a draw is a proxy of products, with its own content type)
+    from ..models import Draw
+
+    draw = Draw.objects.create(name="Christmas 50/50", price=2)
+    log(draw, activity.DRAW_NUMBER_RESERVED, data={"number": 7, "name": "Dee"})
+    client.force_login(user_in("Shop admins"))
+    assert messages(client.get(URL)) == ["Reserved number 7 for Dee"]
