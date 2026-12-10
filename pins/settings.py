@@ -280,19 +280,23 @@ STATICFILES_DIRS = [
     os.path.join(PROJECT_DIR, "static"),
 ]
 
-# ManifestStaticFilesStorage is recommended in production, to prevent outdated
-# JavaScript / CSS assets being served from cache (e.g. after a Wagtail upgrade).
-# See https://docs.djangoproject.com/en/4.2/ref/contrib/staticfiles/#manifeststaticfilesstorage
-# STATICFILES_STORAGE = "django.contrib.staticfiles.storage.ManifestStaticFilesStorage"
+# Static files get a hash of their contents in their names (main-v1.5.3f2a9c1b.css),
+# so browsers fetch a file again whenever it changes rather than using an old
+# copy they've cached. See
+# https://whitenoise.readthedocs.io/en/stable/django.html#add-compression-and-caching-support
 
 STORAGES = {
     "default": {
         "BACKEND": "storages.backends.s3.S3Storage",
     },
     "staticfiles": {
-        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
+        "BACKEND": "pins.storage.StaticFilesStorage",
     },
 }
+
+if TESTING:
+    # tests don't run collectstatic, so there's no manifest of hashed names
+    STORAGES["staticfiles"]["BACKEND"] = "whitenoise.storage.CompressedStaticFilesStorage"
 
 if TESTING or (env("LOCAL")  and not env("LOCAL_S3", False)):
     # use default storage backend in tests/local
