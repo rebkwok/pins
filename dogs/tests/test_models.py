@@ -110,3 +110,13 @@ def test_listing_card_image_no_alt(client, home_page):
     card_images = re.findall(r'<figure class="listing-card__image">\s*(<img[^>]*>)', content)
     assert card_images and all('alt=""' in img for img in card_images)
     assert "fred_1449151267425157" not in content
+
+
+def test_facebook_url_links_to_album_set(dog_status_page):
+    # The Graph API album link opens the Facebook app's feed on phones, so we
+    # link to the album by its id instead
+    from unittest.mock import patch
+
+    with patch.object(DogPage, "update_facebook_info"):
+        dog = DogPageFactory(parent=dog_status_page, facebook_album_id="12345")
+    assert dog.facebook_url == "https://www.facebook.com/media/set/?set=a.12345"

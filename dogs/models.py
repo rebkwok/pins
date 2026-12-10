@@ -841,6 +841,11 @@ class DogPage(Page):
 
     @property
     def facebook_url(self):
+        # The album's Graph API link (album.php?fbid=...) opens the link in the Facebook
+        # app on mobile; convert it to a version that will open it in the 
+        # mobile browser. The app tends to redirect the album link to the user's feed.
+        if self.facebook_album_id:
+            return f"https://www.facebook.com/media/set/?set=a.{self.facebook_album_id}"
         return self.album_info.get("link")
 
     @property
