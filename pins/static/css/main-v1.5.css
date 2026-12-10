@@ -1458,6 +1458,24 @@ footer .col-sm-12 {
   margin: 0 0 20px;
 }
 
+/* Tapping a facebook.com link opens the Facebook app if it's installed, and
+   the app can't show an album from a link, so on touch devices we say how to
+   open it in the browser instead */
+.dog-detail__app-link-note {
+  display: none;
+  font-style: italic;
+  font-size: 0.8rem;
+  color: var(--grey);
+  margin-top: 4px;
+  line-height: 1.4;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .dog-detail__app-link-note {
+    display: block;
+  }
+}
+
 .dog-detail__meta-ingredient--draft {
   color: transparent;
   user-select: none;
