@@ -15,7 +15,6 @@ dependencies = [
     "django-extensions<=4.1",
     "psycopg2<=2.9.13",
     "gunicorn<=27.0.1",
-    "htmx<=0.0.0",
     "pymemcache<=4.0.0",
     "whitenoise<=6.12.0",
     "facebook-sdk<=3.1.0",
