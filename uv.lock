@@ -494,15 +494,15 @@ wheels = [
 
 [[package]]
 name = "django-allauth"
-version = "65.23.0"
+version = "65.23.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "asgiref" },
     { name = "django" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/cd/04/ccb3b481a8e9713806f60c4ab55993dd077be16b357ecd6f0afc47285ebe/django_allauth-65.23.0.tar.gz", hash = "sha256:5e8ca636ef95bd8dc50d715f1f803b79f8121381eb96d243926e0a407c39283c", size = 2362301, upload-time = "2026-11-25T19:04:50.826Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/bd/f9/669bb751d47183232beb6adaaa1833f4f8e39bfb5cd862c2336f5438aebf/django_allauth-65.23.1.tar.gz", hash = "sha256:58388ee5b48b35f55c1cee975ca29056f0566fad91713ed07a2ed9a1016694cd", size = 2365882, upload-time = "2026-12-04T03:59:22.123Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e2/3e/7dda7f1b5e0f047421806c08586f5aa04a39d4db2f3341d3d3983828c628/django_allauth-65.23.0-py3-none-any.whl", hash = "sha256:f6459e4497cda2ef2401bc8e88a7519f7fd496e008d2895c216ef3c350260670", size = 2125414, upload-time = "2026-11-25T19:04:46.603Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/dc/f0c24c30efd0b0868b06010d959ae97d8be9833e63f09dfa79b8e75de0d2/django_allauth-65.23.1-py3-none-any.whl", hash = "sha256:b85dbf022452243caa888fd3cae2e03d651f4270b751fe93f2e1bac9bfaed1e6", size = 2126638, upload-time = "2026-12-04T03:59:17.758Z" },
 ]
 
 [[package]]
@@ -633,15 +633,15 @@ dependencies = [
 
 [[package]]
 name = "django-ses"
-version = "4.9.1"
+version = "4.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "boto3" },
     { name = "django" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c9/7f/302be70d871ae32ffa95315f71977c3b55c17309a66af7c5efbba0429fc8/django_ses-4.9.1.tar.gz", hash = "sha256:6a477c1933a9c5f54fadc12b7d8df468eb7643405835b933a0ba7368c0663775", size = 80093, upload-time = "2026-11-19T19:32:54.253Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5b/99/fcc51870fbceaf94e85ff1c7d49c9c1cfc6c320fb9ab48ea2987a6759440/django_ses-4.11.0.tar.gz", hash = "sha256:76d80765b57be9690682b84586ac9abcc84ec33a7aaa0470c19b2751933ef6dc", size = 87936, upload-time = "2026-12-08T21:33:59.012Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/67/0b/2bdb0f1b5b9a9f20f8e85bedeb3849a6cd5774d69da26eae40a68d468905/django_ses-4.9.1-py3-none-any.whl", hash = "sha256:df964fc522b9bd356d24bb8af2b44ec479ecab900df690a8589780453bc8876f", size = 41146, upload-time = "2026-11-19T19:32:52.449Z" },
+    { url = "https://files.pythonhosted.org/packages/c6/38/d7f53897da0331876e623ab2d033613b767cc46768ca1138e8e1014b8921/django_ses-4.11.0-py3-none-any.whl", hash = "sha256:40a57f4c407d183f128c44f64e42fa86f3d73fb6c02c37434b7309c83783a6ff", size = 45480, upload-time = "2026-12-08T21:33:57.742Z" },
 ]
 
 [package.optional-dependencies]
@@ -1253,7 +1253,7 @@ dev = [
 requires-dist = [
     { name = "crispy-bootstrap5", specifier = "<=2026.9" },
     { name = "django", specifier = "<=6.1.4" },
-    { name = "django-allauth", specifier = "<=65.23.0" },
+    { name = "django-allauth", specifier = "<=65.23.1" },
     { name = "django-crispy-forms", specifier = "<=2.7" },
     { name = "django-encrypted-json-fields", specifier = "<=1.0.5" },
     { name = "django-environ", specifier = "<=0.14.0" },
@@ -1262,7 +1262,7 @@ requires-dist = [
     { name = "django-recaptcha", specifier = "<=4.1.0" },
     { name = "django-salesman", git = "https://github.com/rebkwok/django-salesman.git?rev=12a6cdb0d36bbd544590c151aa2e0422fb72489e" },
     { name = "django-salesman-stripe-connect", git = "https://github.com/rebkwok/django-salesman-stripe-connect.git?rev=46b0931fa641c5231c1ceb21a59214d0f4b927e1" },
-    { name = "django-ses", extras = ["events"], specifier = "<=4.9.1" },
+    { name = "django-ses", extras = ["events"], specifier = "<=4.11.0" },
     { name = "django-storages", extras = ["boto3"], specifier = "<=1.14.6" },
     { name = "envdir", specifier = "<=1.0.1" },
     { name = "facebook-sdk", specifier = "<=3.1.0" },
